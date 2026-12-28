@@ -1,0 +1,55 @@
+               OpCapability Geometry
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Geometry %main "main" %in_a %in_b %out_a %pos
+               OpExecutionMode %main InputTrianglesAdjacency
+               OpExecutionMode %main Invocations 1
+               OpExecutionMode %main OutputLineStrip
+               OpExecutionMode %main OutputVertices 2
+               OpDecorate %in_a Location 0
+               OpDecorate %in_b Location 1
+               OpDecorate %in_b Component 1
+               OpDecorate %out_a Location 0
+               OpDecorate %pos BuiltIn Position
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+        %int = OpTypeInt 32 1
+      %float = OpTypeFloat 32
+         %v4 = OpTypeVector %float 4
+      %int_6 = OpConstant %int 6
+      %int_0 = OpConstant %int 0
+      %int_1 = OpConstant %int 1
+      %int_2 = OpConstant %int 2
+      %int_5 = OpConstant %int 5
+    %null_v4 = OpConstantNull %v4
+        %arr = OpTypeArray %v4 %int_6
+    %ptr_arr = OpTypePointer Input %arr
+   %ptr_arr2 = OpTypePointer Input %arr
+     %ptr_v4 = OpTypePointer Input %v4
+      %ptr_f = OpTypePointer Input %float
+     %ptr_o4 = OpTypePointer Output %v4
+       %in_a = OpVariable %ptr_arr Input
+       %in_b = OpVariable %ptr_arr2 Input
+      %out_a = OpVariable %ptr_o4 Output
+        %pos = OpVariable %ptr_o4 Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+         %c0 = OpInBoundsAccessChain %ptr_v4 %in_a %int_5
+         %c1 = OpAccessChain %ptr_f %c0 %int_2
+         %c2 = OpAccessChain %ptr_f %in_b %int_2 %int_1
+         %c3 = OpInBoundsAccessChain %ptr_v4 %in_b %int_1
+         %c4 = OpAccessChain %ptr_v4 %in_a %int_0
+         %l0 = OpLoad %v4 %c0
+         %l1 = OpLoad %float %c1
+         %l2 = OpLoad %float %c2
+         %l3 = OpLoad %v4 %c3
+         %l4 = OpLoad %v4 %c4
+         %s0 = OpFAdd %v4 %l0 %l3
+         %s1 = OpVectorTimesScalar %v4 %l4 %l1
+         %s2 = OpVectorTimesScalar %v4 %s1 %l2
+         %s3 = OpFAdd %v4 %s0 %null_v4
+               OpStore %out_a %s2
+               OpStore %pos %s3
+               OpEmitVertex
+               OpEndPrimitive
+               OpReturn
+               OpFunctionEnd

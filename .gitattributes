@@ -1,0 +1,6 @@
+# Normalize line endings in the repository; each checkout uses its platform's own.
+* text=auto
+
+# Shell scripts and the container build run on Linux even when checked out on Windows.
+*.sh text eol=lf
+Dockerfile text eol=lf

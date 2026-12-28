@@ -1,0 +1,3 @@
+- [D3D9 port scope](d3d9-port-scope.md) — what to port/drop from DXVK, dxbc-spirv is ported, no commits
+- [D3D9 port decisions](d3d9-port-decisions.md) — Rc ctors, fn-pointer cast helper, Vector4 layout, dropped util files, Windows lint/build commands
+- [D3D9 port progress](d3d9-port-progress.md) — which files are done, what is next, open items to report

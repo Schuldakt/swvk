@@ -1,0 +1,27 @@
+/build/
+/build-*/
+/core.*
+/swtor_shader_dump/
+/swtor_assets_dump/
+/apitrace/
+*.profraw
+/swtor_d3d9_screenshots/
+/swtor_dx12_renderdoc_captures/
+/swtor_dx12_screenshots/
+__pycache__/
+.ruff_cache/
+# NVIDIA SDK checkouts for the DLAA work (2.0): local only until that work starts
+/NVIDIADLSS/
+/NVIDIAStreamlineSDK/
+# Logs and captures of a session
+*.log
+/CapFrameX-*.json
+# Local tooling and editor settings: not part of the published repository
+.DS_Store
+/.clang-format
+/.clang-tidy
+/.clangd
+/.mcp.json
+/CLAUDE.md
+/.claude/
+/.vscode/

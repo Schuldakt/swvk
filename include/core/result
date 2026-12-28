@@ -1,0 +1,73 @@
+/// @file result
+/// @author Schuldakt (https://github.com/Schuldakt)
+/// @brief Result vocabulary for DaktLib: single-arg Result<T> alias over
+///        dakt::expected<T, CoreError> (the common case), two-arg Result<T,E>
+///        for custom error types, and [[nodiscard]] ok/err free-function
+///        factories. Monadic chaining (and_then / transform / or_else) is
+///        available for free from the underlying dakt::expected alias (D-07).
+///        Convention (D-09): every Result-returning API declaration in DaktLib
+///        is annotated [[nodiscard]] so discarding a Result warns under
+///        -Wall -Wextra -Werror.
+/// @version 0.1
+/// @date 2026-06-10
+#ifndef DAKTLIB_CORE_RESULT
+#define DAKTLIB_CORE_RESULT
+
+#include <core/config>
+#include <core/error>
+
+#include <expected>
+#include <type_traits>
+#include <utility>
+
+#ifndef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+  #pragma GCC system_header
+#endif
+
+DAKTLIB_BEGIN_NAMESPACE_DAKT
+
+/// @brief Canonical recoverable-error return type.
+///
+///        The single-arg form `Result<T>` defaults the error type to CoreError
+///        (the common case). The two-arg form `Result<T,E>` accepts any custom
+///        error type, e.g. `Result<T, dakt::Error>` for richer diagnostic
+///        context.
+///
+///        Monadic chaining (and_then / transform / or_else) is provided for
+///        free by the underlying dakt::expected alias (D-07) — no custom monad
+///        layer is needed.
+///
+///        Convention (D-09): every Result-returning API declaration in DaktLib
+///        is marked [[nodiscard]] so that discarding a Result triggers
+///        -Wunused-result under -Wall -Wextra -Werror.
+template <typename T, typename E = CoreError> using Result = dakt::expected<T, E>;
+
+/// @brief Construct a success Result holding @p value. Error type defaults to
+///        CoreError.
+template <typename T> [[nodiscard]] constexpr auto ok(T&& value) -> Result<dakt::remove_cvref_t<T>> {
+  return Result<dakt::remove_cvref_t<T>>{dakt::forward<T>(value)};
+}
+
+/// @brief Construct a void-success Result for APIs that signal success without
+///        returning a value.
+[[nodiscard]] constexpr auto ok() noexcept -> Result<void> {
+  return Result<void>{};
+}
+
+/// @brief Construct an error Result from a CoreError code.
+///        The returned dakt::unexpected<CoreError> converts implicitly into any
+///        Result<T> (i.e. Result<T, CoreError>), so `return err(CoreError::kNotFound);`
+///        works from any Result<T>-returning function.
+[[nodiscard]] constexpr auto err(CoreError code) noexcept -> dakt::unexpected<CoreError> {
+  return dakt::unexpected{code};
+}
+
+/// @brief Construct an error Result from a richer dakt::Error value carrying
+///        diagnostic context (source location + message).
+[[nodiscard]] constexpr auto err(Error error) noexcept -> dakt::unexpected<Error> {
+  return dakt::unexpected{error};
+}
+
+DAKTLIB_END_NAMESPACE_DAKT
+
+#endif // DAKTLIB_CORE_RESULT

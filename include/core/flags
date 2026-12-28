@@ -1,0 +1,171 @@
+/// @file flags
+/// @author Schuldakt (https://github.com/Schuldakt)
+/// @brief Type-safe bitwise flags for enum classes
+/// @version 0.1
+/// @date 2026-06-30
+#ifndef DAKTLIB_CORE_FLAGS
+#define DAKTLIB_CORE_FLAGS
+
+#include <core/config>
+
+#include <concepts>
+#include <type_traits>
+
+#ifndef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+  #pragma GCC system_header
+#endif
+
+DAKTLIB_BEGIN_NAMESPACE_DAKT
+
+/// @brief A set of flags stored in the underlying integer of an enum.
+///
+///        Every enumerator is a bit mask: declare them as `1U << 0`, `1U << 1`
+///        and so on. An enumerator is never treated as a bit index.
+/// @tparam Enum The enum whose enumerators are the flags.
+template <typename Enum>
+  requires dakt::is_enum_v<Enum>
+class Flags {
+  public:
+    using UnderlyingType = dakt::underlying_type_t<Enum>;
+
+  private:
+    UnderlyingType m_val = 0;
+
+    /// @brief Combines any number of enumerators into one mask.
+    template <typename... Tx>
+      requires(dakt::same_as<Tx, Enum> && ...)
+    [[nodiscard]] static constexpr auto bits(Tx... Fx) noexcept -> UnderlyingType {
+      return static_cast<UnderlyingType>((UnderlyingType{0} | ... | static_cast<UnderlyingType>(Fx)));
+    }
+
+  public:
+    constexpr Flags() noexcept = default;
+    constexpr Flags(Enum e) noexcept
+        : m_val(static_cast<UnderlyingType>(e)) {}
+    constexpr explicit Flags(UnderlyingType val) noexcept
+        : m_val(val) {}
+
+    /// @brief Builds a set holding every flag given.
+    template <typename... Tx>
+      requires(sizeof...(Tx) > 0) && (dakt::same_as<Tx, Enum> && ...)
+    constexpr Flags(Enum e, Tx... Fx) noexcept
+        : m_val(bits(e, Fx...)) {}
+
+    /// @brief Sets every flag given.
+    template <typename... Tx>
+      requires(dakt::same_as<Tx, Enum> && ...)
+    constexpr void set(Tx... Fx) noexcept {
+      m_val |= bits(Fx...);
+    }
+
+    /// @brief Sets every flag that is set in @p flags.
+    constexpr void set(Flags flags) noexcept { m_val |= flags.m_val; }
+
+    /// @brief Clears every flag given.
+    template <typename... Tx>
+      requires(dakt::same_as<Tx, Enum> && ...)
+    constexpr void clr(Tx... Fx) noexcept {
+      m_val &= static_cast<UnderlyingType>(~bits(Fx...));
+    }
+
+    /// @brief Clears every flag that is set in @p flags.
+    constexpr void clr(Flags flags) noexcept { m_val &= static_cast<UnderlyingType>(~flags.m_val); }
+
+    /// @brief Checks whether at least one of the given flags is set.
+    /// @returns false when no flag is given.
+    template <typename... Tx>
+      requires(dakt::same_as<Tx, Enum> && ...)
+    [[nodiscard]] constexpr auto any(Tx... Fx) const noexcept -> bool {
+      return (m_val & bits(Fx...)) != 0;
+    }
+
+    /// @brief Checks whether all of the given flags are set.
+    /// @returns true when no flag is given.
+    template <typename... Tx>
+      requires(dakt::same_as<Tx, Enum> && ...)
+    [[nodiscard]] constexpr auto all(Tx... Fx) const noexcept -> bool {
+      const UnderlyingType kMask = bits(Fx...);
+      return (m_val & kMask) == kMask;
+    }
+
+    /// @brief Checks whether one flag is set.
+    [[nodiscard]] constexpr auto test(Enum e) const noexcept -> bool { return any(e); }
+
+    /// @brief Checks whether no flag is set.
+    [[nodiscard]] constexpr auto isClear() const noexcept -> bool { return m_val == 0; }
+
+    /// @brief Clears every flag.
+    constexpr void clrAll() noexcept { m_val = 0; }
+
+    /// @brief The flags as their underlying integer. Same as value().
+    [[nodiscard]] constexpr auto raw() const noexcept -> UnderlyingType { return m_val; }
+
+    constexpr auto operator|(Flags other) const noexcept -> Flags {
+      return Flags(static_cast<UnderlyingType>(m_val | other.m_val));
+    }
+
+    constexpr auto operator&(Flags other) const noexcept -> Flags {
+      return Flags(static_cast<UnderlyingType>(m_val & other.m_val));
+    }
+
+    constexpr auto operator^(Flags other) const noexcept -> Flags {
+      return Flags(static_cast<UnderlyingType>(m_val ^ other.m_val));
+    }
+
+    constexpr auto operator~() const noexcept -> Flags { return Flags(static_cast<UnderlyingType>(~m_val)); }
+
+    constexpr auto operator|=(Flags other) noexcept -> Flags& {
+      m_val |= other.m_val;
+      return *this;
+    }
+
+    constexpr auto operator&=(Flags other) noexcept -> Flags& {
+      m_val &= other.m_val;
+      return *this;
+    }
+
+    constexpr auto operator^=(Flags other) noexcept -> Flags& {
+      m_val ^= other.m_val;
+      return *this;
+    }
+
+    constexpr explicit operator bool() const noexcept { return m_val != 0; }
+
+    constexpr auto     value() const noexcept -> UnderlyingType { return m_val; }
+
+    constexpr auto     operator==(Flags other) const noexcept -> bool { return m_val == other.m_val; }
+
+    constexpr auto     operator!=(Flags other) const noexcept -> bool { return m_val != other.m_val; }
+};
+
+DAKTLIB_END_NAMESPACE_DAKT
+
+// These apply to scoped enums only. An unscoped enum (every C flag enum in the
+// Windows, DirectX and Vulkan headers) keeps the built-in operators, whose
+// result is an integer.
+
+template <typename Enum>
+  requires dakt::is_scoped_enum_v<Enum>
+constexpr auto operator|(Enum lhs, Enum rhs) noexcept -> dakt::Flags<Enum> {
+  return dakt::Flags<Enum>(lhs) | dakt::Flags<Enum>(rhs);
+}
+
+template <typename Enum>
+  requires dakt::is_scoped_enum_v<Enum>
+constexpr auto operator&(Enum lhs, Enum rhs) noexcept -> dakt::Flags<Enum> {
+  return dakt::Flags<Enum>(lhs) & dakt::Flags<Enum>(rhs);
+}
+
+template <typename Enum>
+  requires dakt::is_scoped_enum_v<Enum>
+constexpr auto operator^(Enum lhs, Enum rhs) noexcept -> dakt::Flags<Enum> {
+  return dakt::Flags<Enum>(lhs) ^ dakt::Flags<Enum>(rhs);
+}
+
+template <typename Enum>
+  requires dakt::is_scoped_enum_v<Enum>
+constexpr auto operator~(Enum e) noexcept -> dakt::Flags<Enum> {
+  return ~dakt::Flags<Enum>(e);
+}
+
+#endif // DAKTLIB_CORE_FLAGS

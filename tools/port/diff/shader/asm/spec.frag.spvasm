@@ -1,0 +1,53 @@
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint Fragment %main "a_longer_name" %in_a %spec %buf_dummy %out_a
+               OpExecutionMode %main OriginUpperLeft
+       %file = OpString "shaders/spec_test.hlsl"
+               OpSource HLSL 600 %file
+               OpName %spec "spec"
+               OpName %spec_t "spec_t"
+               OpMemberName %spec_t 0 "dwFirst"
+               OpMemberName %spec_t 1 "dwSecondWithAVeryLongName"
+               OpName %main "main"
+               OpDecorate %spec DescriptorSet 3
+               OpDecorate %spec Binding 1
+               OpDecorate %spec_t Block
+               OpMemberDecorate %spec_t 0 Offset 0
+               OpMemberDecorate %spec_t 1 Offset 4
+               OpDecorate %in_a Location 0
+               OpDecorate %in_a Flat
+               OpDecorate %buf_dummy Location 1
+               OpDecorate %out_a Location 0
+       %void = OpTypeVoid
+         %fn = OpTypeFunction %void
+       %uint = OpTypeInt 32 0
+      %float = OpTypeFloat 32
+         %v3 = OpTypeVector %float 3
+     %spec_t = OpTypeStruct %uint %float
+   %ptr_spec = OpTypePointer Uniform %spec_t
+      %ptr_u = OpTypePointer Uniform %uint
+      %ptr_f = OpTypePointer Uniform %float
+     %ptr_i3 = OpTypePointer Input %v3
+     %ptr_if = OpTypePointer Input %float
+     %ptr_o3 = OpTypePointer Output %v3
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+       %in_a = OpVariable %ptr_i3 Input
+  %buf_dummy = OpVariable %ptr_if Input
+       %spec = OpVariable %ptr_spec Uniform
+      %out_a = OpVariable %ptr_o3 Output
+       %main = OpFunction %void None %fn
+      %entry = OpLabel
+         %c0 = OpAccessChain %ptr_u %spec %uint_0
+         %c1 = OpInBoundsAccessChain %ptr_f %spec %uint_1
+         %l0 = OpLoad %uint %c0
+         %l1 = OpLoad %float %c1
+         %l2 = OpLoad %v3 %in_a
+         %l3 = OpLoad %float %buf_dummy
+         %f0 = OpConvertUToF %float %l0
+         %f1 = OpFMul %float %f0 %l1
+         %f2 = OpFMul %float %f1 %l3
+         %s0 = OpVectorTimesScalar %v3 %l2 %f2
+               OpStore %out_a %s0
+               OpReturn
+               OpFunctionEnd

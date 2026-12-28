@@ -1,0 +1,56 @@
+/// @file not_null
+/// @author Schuldakt (https://github.com/Schuldakt)
+/// @brief A wrapper that ensures a pointer is never null.
+/// @version 0.1
+/// @date 2026-06-30
+
+#ifndef DAKTLIB_CORE_NOT_NULL
+#define DAKTLIB_CORE_NOT_NULL
+
+#ifndef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+  #pragma GCC system_header
+#endif
+
+#include <cassert>
+#include <cstddef>
+#include <core/config>
+#include <type_traits>
+#include <utility>
+
+DAKTLIB_BEGIN_NAMESPACE_DAKT
+
+/// @brief A wrapper that guarantees the contained pointer is never null.
+template <typename T> class NotNull {
+    static_assert(dakt::is_pointer_v<T>, "NotNull requires a pointer type");
+
+  public:
+    // template <typename U, dakt::enable_if_t<dakt::is_convertible_v<U, T>, int> = 0>
+    template <typename U>
+      requires dakt::is_convertible_v<U, T>
+    constexpr NotNull(U&& ptr)
+        : m_ptr(dakt::forward<U>(ptr)) {
+      assert(m_ptr != nullptr && "NotNull invariant violated: pointer is null");
+    }
+
+    // template <typename U, dakt::enable_if_t<dakt::is_convertible_v<U, T>, int> = 0>
+    template <typename U>
+      requires dakt::is_convertible_v<U, T>
+    constexpr NotNull(const NotNull<U>& other)
+        : m_ptr(other.get()) {}
+
+    // Prevent construction from nullptr_t
+    NotNull(dakt::nullptr_t)                              = delete;
+    auto           operator=(dakt::nullptr_t) -> NotNull& = delete;
+
+    constexpr auto get() const -> T { return m_ptr; }
+    constexpr      operator T() const { return m_ptr; }
+    constexpr auto operator->() const -> T { return m_ptr; }
+    constexpr auto operator*() const -> decltype(auto) { return *m_ptr; }
+
+  private:
+    T m_ptr;
+};
+
+DAKTLIB_END_NAMESPACE_DAKT
+
+#endif // DAKTLIB_CORE_NOT_NULL

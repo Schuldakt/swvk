@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # The project is built on Windows only, with Clang and the Windows SDK.
+    name: Windows (Clang)
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # The standard library of the runner's Visual Studio needs Clang 22 or newer, and the runner's
+      # own LLVM is older. This is the version the project is developed with.
+      - name: Install LLVM 22
+        run: choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress
+
+      - name: Install CMake and Ninja
+        run: |
+          pipx install cmake
+          pipx install ninja
+
+      - name: Configure
+        run: cmake --preset dev -DSWVK_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build --preset dev
+
+      - name: Test
+        run: ctest --preset dev

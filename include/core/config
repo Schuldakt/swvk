@@ -1,0 +1,293 @@
+/// @file config
+/// @author Schuldakt (https://github.com/Schuldakt)
+/// @brief Configuration macros for DaktLib.
+/// @version 0.1
+/// @date 2026-06-01
+#ifndef DAKTLIB_CONFIG
+#define DAKTLIB_CONFIG
+
+#include <core/config_site> // IWYU pragma: export
+#include <core/configuration/compiler.h> // IWYU pragma: export
+#include <core/configuration/language.h> // IWYU pragma: export
+#include <core/configuration/platform.h> // IWYU pragma: export
+#include <core/configuration/types.h> // IWYU pragma: export
+
+#ifndef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+  #pragma GCC system_header
+#endif
+
+#ifdef __cplusplus
+
+  // *** Version & Header Protection ***
+  #define DAKTLIB_VERSION_MAJOR  1
+  #define DAKTLIB_VERSION_MINOR  0
+  #define DAKTLIB_VERSION_PATCH  0
+
+  #define DAKTLIB_VERSION        (DAKTLIB_VERSION_MAJOR * 10000 + DAKTLIB_VERSION_MINOR * 100 + DAKTLIB_VERSION_PATCH)
+
+  // If DAKTLIB_SETUP_INCLUDED already exists here, another copy of DaktLib was
+  // included first. This has to run before the define below, or it compares the
+  // version with itself.
+  #if defined(DAKTLIB_SETUP_INCLUDED)              \
+    && (DAKTLIB_SETUP_INCLUDED != DAKTLIB_VERSION) \
+    && !defined(DAKTLIB_FORCE_IGNORE_VERSION)
+    #error \
+      "DAKTLIB error: A different version of DAKTLIB is already included. Check your include paths or define DAKTLIB_FORCE_IGNORE_VERSION."
+  #endif
+
+  #define DAKTLIB_SETUP_INCLUDED DAKTLIB_VERSION
+
+  // *** Core Helper Macros ***
+  #define DAKTLIB_CONCAT_IMPL(X, Y) X##Y
+  #define DAKTLIB_CONCAT(X, Y)      DAKTLIB_CONCAT_IMPL(X, Y)
+  #define DAKTLIB_CONCAT3(X, Y, Z)  DAKTLIB_CONCAT(X, DAKTLIB_CONCAT(Y, Z))
+
+  #define DAKTLIB_TOSTRING2(X)      #X
+  #define DAKTLIB_TOSTRING(X)       DAKTLIB_TOSTRING2(X)
+
+  #ifndef DAKTLIB_LEN_IF_NOT_NULL
+    #define DAKTLIB_LEN_IF_NOT_NULL(len)
+  #endif
+
+  #ifndef DAKTLIB_NULLABLE
+    #ifdef __clang__
+      #define DAKTLIB_NULLABLE _Nullable
+    #else
+      #define DAKTLIB_NULLABLE
+    #endif
+  #endif
+
+  #ifndef DAKTLIB_NOT_NULL
+    #ifdef __clang__
+      #define DAKTLIB_NOT_NULL _Nonnull
+    #else
+      #define DAKTLIB_NOT_NULL
+    #endif
+  #endif
+
+  // Marks a reference or pointer parameter whose referent the result keeps
+  // pointing into, so Clang can warn when the result outlives it.
+  #ifndef DAKTLIB_LIFETIMEBOUND
+    #ifdef __clang__
+      #define DAKTLIB_LIFETIMEBOUND [[clang::lifetimebound]]
+    #else
+      #define DAKTLIB_LIFETIMEBOUND
+    #endif
+  #endif
+
+  #ifndef DAKTLIB_CALL_PRE
+    #define DAKTLIB_CALL_PRE
+  #endif
+  #ifndef DAKTLIB_CALL_POST
+    #define DAKTLIB_CALL_POST
+  #endif
+
+  #ifndef DAKTLIB_NOT_NULL_NON_DISPATCHABLE
+    #if defined(__LP64__)                             \
+      || defined(_WIN64)                              \
+      || (defined(__x86_64__) && !defined(__ILP32__)) \
+      || defined(_M_X64)                              \
+      || defined(__ia64)                              \
+      || defined(_M_IA64)                             \
+      || defined(__aarch64__)                         \
+      || defined(__powerpc64__)
+      #define DAKTLIB_NOT_NULL_NON_DISPATCHABLE DAKTLIB_NOT_NULL
+    #else
+      #define DAKTLIB_NOT_NULL_NON_DISPATCHABLE
+    #endif
+  #endif
+
+  #ifndef DAKTLIB_NULLABLE_NON_DISPATCHABLE
+    #if defined(__LP64__)                             \
+      || defined(_WIN64)                              \
+      || (defined(__x86_64__) && !defined(__ILP32__)) \
+      || defined(_M_X64)                              \
+      || defined(__ia64)                              \
+      || defined(_M_IA64)                             \
+      || defined(__aarch64__)                         \
+      || defined(__powerpc64__)
+      #define DAKTLIB_NULLABLE_NON_DISPATCHABLE DAKTLIB_NULLABLE
+    #else
+      #define DAKTLIB_NULLABLE_NON_DISPATCHABLE
+    #endif
+  #endif
+
+  #if DAKTLIB_COMPILER_CLANG
+    #define DAKTLIB_HAS_STATIC_ASSERT __has_feature(cxx_static_assert)
+  #elif DAKTLIB_LANG_CXX11
+    #define DAKTLIB_HAS_STATIC_ASSERT 1
+  #else
+    #define DAKTLIB_HAS_STATIC_ASSERT 0
+  #endif
+
+  #ifndef DAKTLIB_STATS_STRING_ENABLED
+    #define DAKTLIB_STATS_STRING_ENABLED 1
+  #endif
+
+  // *** ABI, Visibility & Namespaces
+  // DAKTLIB_COMPILER_CLANG is always defined (to 0 or 1), so this must test its
+  // value -- using defined() here would fire under every compiler (e.g. MSVC,
+  // whose __cplusplus is 199711L without /Zc:__cplusplus).
+  #if DAKTLIB_COMPILER_CLANG && __cplusplus < 201103L
+    #error "libc++ only supports C++ 03 with Clang-based compilers. Please enable C++11 or newer."
+  #endif
+
+  #if defined(DAKTLIB_ABI_MICROSOFT) && !defined(DAKTLIB_NO_VCRUNTIME)
+    #define DAKTLIB_ABI_VCRUNTIME
+  #endif
+
+  // ELF and Mach-O visibility. Windows has no symbol visibility (exports go
+  // through __declspec or a .def file) and MSVC has no __attribute__, so the
+  // annotations are empty there.
+  #if DAKTLIB_PLATFORM_WINDOWS || DAKTLIB_COMPILER_MSVC
+    #ifndef DAKTLIB_DISABLE_VISIBILITY_ANNOTATIONS
+      #define DAKTLIB_DISABLE_VISIBILITY_ANNOTATIONS
+    #endif
+  #endif
+
+  #ifndef DAKTLIB_DISABLE_VISIBILITY_ANNOTATIONS
+    #define DAKTLIB_VISIBILITY(VIS) __attribute__((__visibility__(VIS)))
+  #else
+    #define DAKTLIB_VISIBILITY(VIS)
+  #endif
+
+  #define DAKTLIB_HIDDEN DAKTLIB_VISIBILITY("hidden")
+
+  #if !defined(DAKTLIB_DISABLE_VISIBILITY_ANNOTATIONS) && __has_attribute(__type_visibility__)
+    #define DAKTLIB_NAMESPACE_VISIBILITY __attribute__((__type_visibility__("default")))
+  #elifndef DAKTLIB_DISABLE_VISIBILITY_ANNOTATIONS
+    #define DAKTLIB_NAMESPACE_VISIBILITY __attribute__((__visibility__("default")))
+  #else
+    #define DAKTLIB_NAMESPACE_VISIBILITY
+  #endif
+
+  #ifdef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+    #define DAKTLIB_PUSH_EXTENSION_DIAGNOSTICS               \
+      DAKTLIB_DIAGNOSTIC_PUSH                                \
+      DAKTLIB_CLANG_DIAGNOSTIC_IGNORED("-Wc++11-extensions") \
+      DAKTLIB_CLANG_DIAGNOSTIC_IGNORED("-Wc++14-extensions") \
+      DAKTLIB_CLANG_DIAGNOSTIC_IGNORED("-Wc++17-extensions") \
+      DAKTLIB_CLANG_DIAGNOSTIC_IGNORED("-Wc++20-extensions") \
+      DAKTLIB_CLANG_DIAGNOSTIC_IGNORED("-Wc++23-extensions") \
+      DAKTLIB_GCC_DIAGNOSTIC_IGNORED("-Wc++14-extensions")   \
+      DAKTLIB_GCC_DIAGNOSTIC_IGNORED("-Wc++17-extensions")   \
+      DAKTLIB_GCC_DIAGNOSTIC_IGNORED("-Wc++20-extensions")   \
+      DAKTLIB_GCC_DIAGNOSTIC_IGNORED("-Wc++23-extensions")
+    #define DAKTLIB_POP_EXTENSION_DIAGNOSTICS DAKTLIB_DIAGNOSTIC_POP
+  #else
+    #define DAKTLIB_PUSH_EXTENSION_DIAGNOSTICS
+    #define DAKTLIB_POP_EXTENSION_DIAGNOSTICS
+  #endif
+
+  // *** Base Namespaces ***
+  // clang-format off
+#define DAKTLIB_BEGIN_UNVERSIONED_NAMESPACE_DAKT DAKTLIB_PUSH_EXTENSION_DIAGNOSTICS namespace DAKTLIB_NAMESPACE_VISIBILITY dakt { using namespace std;
+#define DAKTLIB_END_UNVERSIONED_NAMESPACE_DAKT } DAKTLIB_POP_EXTENSION_DIAGNOSTICS
+
+#define DAKTLIB_BEGIN_NAMESPACE_DAKT DAKTLIB_BEGIN_UNVERSIONED_NAMESPACE_DAKT inline namespace DAKTLIB_ABI_NAMESPACE {
+#define DAKTLIB_END_NAMESPACE_DAKT } DAKTLIB_END_UNVERSIONED_NAMESPACE_DAKT
+
+#define DAKTLIB_BEGIN_NAMESPACE_SWVK  DAKTLIB_BEGIN_NAMESPACE_DAKT namespace swvk {
+#define DAKTLIB_END_NAMESPACE_SWVK    } DAKTLIB_END_NAMESPACE_DAKT
+  // clang-format on
+
+  // *** Language Attributes & Qualifiers ***
+  // Forces inlining. Does not add `inline` itself: use it on a function that is
+  // already inline (defined in its class, or declared inline).
+  #if DAKTLIB_COMPILER_GCC || DAKTLIB_COMPILER_CLANG
+    #define DAKTLIB_ALWAYS_INLINE    __attribute__((__always_inline__))
+    #define DAKTLIB_NOALIAS          __attribute__((__noalias__))
+    #define DAKTLIB_NODEBUG          [[__gnu__::__nodebug__]]
+    #define DAKTLIB_NO_SANITIZE(...) __attribute__((__no_sanitize__(__VA_ARGS__)))
+  #else
+    #define DAKTLIB_ALWAYS_INLINE
+    #define DAKTLIB_NOALIAS
+    #define DAKTLIB_NODEBUG
+    #define DAKTLIB_NO_SANITIZE(...)
+  #endif
+
+  #if __has_attribute(__no_sanitize__) && !DAKTLIB_COMPILER_GCC
+    #define DAKTLIB_NO_CFI __attribute__((__no_sanitize__("cfi")))
+  #else
+    #define DAKTLIB_NO_CFI
+  #endif
+
+  #if __has_attribute(__exclude_from_explicit_instantiation__)
+    #define DAKTLIB_EXCLUDE_FROM_EXPLICIT_INSTANTIATION __attribute__((__exclude_from_explicit_instantiation__))
+  #else
+    #define DAKTLIB_EXCLUDE_FROM_EXPLICIT_INSTANTIATION DAKTLIB_ALWAYS_INLINE
+  #endif
+
+  #ifndef DAKTLIB_NO_ABI_TAG
+    #define DAKTLIB_HIDE_FROM_ABI                                             \
+      DAKTLIB_HIDDEN DAKTLIB_EXCLUDE_FROM_EXPLICIT_INSTANTIATION              \
+        __attribute__((__abi_tag__(DAKTLIB_TOSTRING(DAKTLIB_ODR_SIGNATURE))))
+  #else
+    #define DAKTLIB_HIDE_FROM_ABI DAKTLIB_HIDDEN DAKTLIB_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
+  #endif
+  #define DAKTLIB_HIDE_FROM_ABI_VIRTUAL DAKTLIB_HIDDEN DAKTLIB_EXCLUDE_FROM_EXPLICIT_INSTANTIATION
+
+  // The compiler macros are always defined (to 0 or 1): test their value.
+  #if DAKTLIB_COMPILER_CLANG
+    #define DAKTLIB_DIAGNOSTIC_PUSH               _Pragma("clang diagnostic push")
+    #define DAKTLIB_DIAGNOSTIC_POP                _Pragma("clang diagnostic pop")
+    #define DAKTLIB_CLANG_DIAGNOSTIC_IGNORED(str) _Pragma(DAKTLIB_TOSTRING(clang diagnostic ignored str))
+    #define DAKTLIB_GCC_DIAGNOSTIC_IGNORED(str)
+  #elif DAKTLIB_COMPILER_GCC
+    #define DAKTLIB_DIAGNOSTIC_PUSH _Pragma("GCC diagnostic push")
+    #define DAKTLIB_DIAGNOSTIC_POP  _Pragma("GCC diagnostic pop")
+    #define DAKTLIB_CLANG_DIAGNOSTIC_IGNORED(str)
+    #define DAKTLIB_GCC_DIAGNOSTIC_IGNORED(str) _Pragma(DAKTLIB_TOSTRING(GCC diagnostic ignored str))
+  #else
+    #define DAKTLIB_DIAGNOSTIC_PUSH
+    #define DAKTLIB_DIAGNOSTIC_POP
+    #define DAKTLIB_CLANG_DIAGNOSTIC_IGNORED(str)
+    #define DAKTLIB_GCC_DIAGNOSTIC_IGNORED(str)
+  #endif
+
+  #ifdef DAKTLIB_FORCE_INLINE
+    #if DAKTLIB_COMPILER_MSVC
+      #define DAKTLIB_INLINE       __forceinline
+      #define DAKTLIB_NEVER_INLINE __declspec(noinline)
+    #elif DAKTLIB_COMPILER_GCC || DAKTLIB_COMPILER_CLANG
+      #define DAKTLIB_INLINE       inline __attribute__((__always_inline__))
+      #define DAKTLIB_NEVER_INLINE __attribute__((__noinline__))
+    #else
+      #define DAKTLIB_INLINE inline
+      #define DAKTLIB_NEVER_INLINE
+    #endif
+  #else
+    #define DAKTLIB_INLINE inline
+    #define DAKTLIB_NEVER_INLINE
+  #endif
+
+  // *** Types & Alignment Setup
+  #define DAKTLIB_ALIGNOF(...)         alignof(__VA_ARGS__)
+  #define DAKTLIB_ALIGNAS_TYPE(X)      alignas(X)
+  #define DAKTLIB_ALIGNAS(X)           alignas(X)
+
+  #define DAKTLIB_PREFERRED_ALIGNOF(T) __alignof(T)
+
+  #if !defined(__SIZEOF_INT128__) || DAKTLIB_COMPILER_MSVC
+    #define DAKTLIB_HAS_INT128 0
+  #else
+    #define DAKTLIB_HAS_INT128 1
+  #endif
+
+  #if __has_extension(blocks) && DAKTLIB_PLATFORM_APPLE
+    #define DAKTLIB_HAS_BLOCKS_RUNTIME 1
+  #else
+    #define DAKTLIB_HAS_BLOCKS_RUNTIME 0
+  #endif
+
+  #if DAKTLIB_COMPILER_MSVC
+    #define DAKTLIB_ALIGNED_TYPEDEF(type, name, alignment) typedef __declspec(align(alignment)) type name
+  #elif DAKTLIB_COMPILER_GCC || DAKTLIB_COMPILER_CLANG
+    #define DAKTLIB_ALIGNED_TYPEDEF(type, name, alignment) typedef type name __attribute__((aligned(alignment)))
+  #else
+    #define DAKTLIB_ALIGNED_TYPEDEF(type, name, alignment) typedef type name
+  #endif
+
+#endif   // __cplusplus
+
+#endif   // DAKTLIB_CONFIG

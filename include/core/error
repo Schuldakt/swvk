@@ -1,0 +1,65 @@
+/// @file error
+/// @author Schuldakt (https://github.com/Schuldakt)
+/// @brief Single Core error taxonomy and C-int mapping seam. Defines dakt::CoreError,
+///        dakt::Error, and the constexpr/noexcept toCInt helper used by all DaktLib
+///        APIs and the future FFI boundary (Phase 7/8 LogC).
+/// @version 0.1
+/// @date 2026-06-29
+#ifndef DAKTLIB_CORE_ERROR
+#define DAKTLIB_CORE_ERROR
+
+#include <core/config>
+
+#include <source_location>
+#include <string_view>
+
+#ifndef DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER
+  #pragma GCC system_header
+#endif
+
+DAKTLIB_BEGIN_NAMESPACE_DAKT
+
+/// @brief Single locked Core error taxonomy. Explicit int32_t values are the
+///        C-ABI wire contract — reordering must never silently change an integer.
+enum class CoreError : uint8t {
+  kNone             = 0,
+  kUnknown          = 1,
+  kInvalidArgument  = 2,
+  kOutOfRange       = 3,
+  kNotFound         = 4,
+  kAlreadyExists    = 5,
+  kPermissionDenied = 6,
+  kOutOfMemory      = 7,
+  kIoError          = 8,
+  kUnsupported      = 9,
+  kOverflow         = 10,
+  kTimeout          = 11,
+  kCancelled        = 12,
+  kEndOfStream      = 13,
+  kInvalidEncoding  = 14
+};
+
+/// @brief Zero-allocation richer error value carrying diagnostic context.
+/// @details `msg` is a non-owning view into caller-owned static string literals;
+///          no heap allocation, keeping Core a zero-dep header-only INTERFACE target.
+///          Aggregate-initialise as `Error{CoreError::kIoError, std::source_location::current(), "disk"}`.
+struct Error {
+    CoreError             code;
+    dakt::source_location loc;
+    dakt::string_view     msg;
+};
+
+/// @brief Return the locked C-ABI integer for a CoreError code.
+///        Thin static_cast — never throws, never allocates.
+[[nodiscard]] constexpr auto toCInt(CoreError code) noexcept -> int {
+  return static_cast<int>(code);
+}
+
+/// @brief Return the locked C-ABI integer for the code field of an Error value.
+[[nodiscard]] constexpr auto toCInt(const Error& err) noexcept -> int {
+  return toCInt(err.code);
+}
+
+DAKTLIB_END_NAMESPACE_DAKT
+
+#endif // DAKTLIB_CORE_ERROR
