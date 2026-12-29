@@ -789,6 +789,11 @@ auto SwvkDevice::getPerfHints() const noexcept -> SwvkDevicePerfHints {
   hints.renderPassResolveSrgbBug =
     m_adapter->matchesDriver(VK_DRIVER_ID_NVIDIA_PROPRIETARY, Version(), kNvidiaSrgbResolveVersion);
 
+  // vkCmdClearColorImage on an image without attachment usage: some time after the GPU is done with
+  // it, there is another write to the memory. The device is lost if that is gone by then. Seen in
+  // 621.47 with nothing but clears and new images. No version is known to be without it.
+  hints.clearImageBug = bNvidia;
+
   // On tilers we need to respect render passes some more. Most of these drivers probably can't
   // run SWVK anyway, but might as well
   bool tilerMode =

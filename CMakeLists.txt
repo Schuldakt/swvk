@@ -5,7 +5,7 @@
 
 cmake_minimum_required(VERSION 4.4)
 
-project(Swtor-Vk VERSION 1.0.0 LANGUAGES C CXX)
+project(Swtor-Vk VERSION 1.0.1 LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 

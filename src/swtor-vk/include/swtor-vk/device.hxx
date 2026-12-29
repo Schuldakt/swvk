@@ -71,6 +71,8 @@ struct SwvkDevicePerfHints {
     bool renderPassResolveFormatBug  = false;
     /// Like the above, for sRGB views of images in the corresponding linear format
     bool renderPassResolveSrgbBug    = false;
+    /// Whether clearing an image that cannot be an attachment writes to its memory once more later
+    bool clearImageBug               = false;
     bool preferRenderPassOps         = false;
     bool preferComputeMipGen         = false;
     bool preferDescriptorByteOffsets = false;

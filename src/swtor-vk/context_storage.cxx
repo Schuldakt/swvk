@@ -209,6 +209,19 @@ auto requiredFeatures(VkImageUsageFlags usage) noexcept -> VkFormatFeatureFlags2
   return result;
 }
 
+/// @returns Whether an image, which Vulkan can clear, may also be cleared on this driver
+[[nodiscard]] auto canClearImage(const SwvkDevice& device, const SwvkImage& image) noexcept
+  -> bool {
+  constexpr VkImageUsageFlags kAttachment =
+    VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+
+  return !device.perfHints().clearImageBug
+         || (image.info().usage & kAttachment)
+         != 0U
+         || image.formatInfo()->aspectMask
+         != VK_IMAGE_ASPECT_COLOR_BIT;
+}
+
 } // namespace
 
 struct SwvkContext::StorageHelpers {
@@ -523,10 +536,12 @@ void SwvkContext::initImage(const Rc<SwvkImage>& image, VkImageLayout initialLay
   } else {
     const SwvkResourceBufferInfo BufferInfo = image->storage()->getBufferInfo();
 
-    if (!image->formatInfo()->flags.any(SwvkFormatFlag::kBlockCompressed,
-                                        SwvkFormatFlag::kMultiPlane)) {
+    const bool bHasBlocks = image->formatInfo()->flags.any(SwvkFormatFlag::kBlockCompressed,
+                                                           SwvkFormatFlag::kMultiPlane);
+
+    if (!bHasBlocks && canClearImage(*m_device, *image)) {
       StorageHelpers::clearImage(*this, *image, Subresources);
-    } else if (BufferInfo.buffer != VK_NULL_HANDLE) {
+    } else if (bHasBlocks && BufferInfo.buffer != VK_NULL_HANDLE) {
       // If the image allocation has a buffer, use that to clear the backing storage to zero. There
       // is no strict guarantee that the image contents read zero, but in practice this should be
       // good enough and avoids having to create a very large zero buffer in some cases.
