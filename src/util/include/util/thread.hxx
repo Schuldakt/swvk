@@ -395,7 +395,9 @@ class ConditionVariable {
                    const dakt::chrono::time_point<Clock, Duration>& time,
                    Predicate                                        pred) -> bool {
       while (!pred()) {
-        if (waitUntil(lock, time) == dakt::cv_status::timeout) {
+        // The system may end a wait a little before its timeout, by less than a timer tick. Only
+        // the clock says whether the time is reached; if not, wait for the rest.
+        if (waitUntil(lock, time) == dakt::cv_status::timeout && Clock::now() >= time) {
           return pred();
         }
       }
