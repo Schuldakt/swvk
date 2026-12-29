@@ -79,9 +79,7 @@ void Logger::emitMsg(LogLevel level, const dakt::string& msg) {
     m_wine_log_output =
       util::procAddress<WineLogOutputFn>(::GetModuleHandleA("ntdll.dll"), "__wine_dbg_output");
 
-    const bool         bWineConsole = m_wine_log_output != nullptr;
-
-    const dakt::string Path         = getFileName(m_file_name, bWineConsole);
+    const dakt::string Path = getFileName(m_file_name);
 
     if (!Path.empty()) {
       // Keep the log of the session before this one: a first launch is often the one of interest
@@ -126,19 +124,16 @@ void Logger::emitMsg(LogLevel level, const dakt::string& msg) {
   }
 }
 
-auto Logger::getFileName(const dakt::string& base, bool wineConsole) -> dakt::string {
+auto Logger::getFileName(const dakt::string& base) -> dakt::string {
   dakt::string path = env::getEnvVar("SWVK_LOG_PATH");
 
-  if (path == "none" || base.empty()) {
+  // Nothing is written unless the user asks for it. Upstream writes to the working directory if
+  // the variable is not set.
+  if (path.empty() || path == "none" || base.empty()) {
     return {};
   }
 
-  // Don't create a log file if we're writing to wine's console output
-  if (path.empty() && wineConsole) {
-    return {};
-  }
-
-  if (!path.empty() && path.back() != '/') {
+  if (path.back() != '/') {
     path += '/';
   }
 

@@ -423,7 +423,13 @@ void SwvkCheckpointBuffer::dumpDeviceFaultInfo() {
 
   dakt::string path = env::getEnvVar("SWVK_LOG_PATH");
 
-  if (!path.empty() && path.back() != '/') {
+  // Like the log, no file is written unless the user names a directory for it
+  if (path.empty() || path == "none") {
+    Logger::error("Device fault debug info is not written: SWVK_LOG_PATH is not set");
+    return;
+  }
+
+  if (path.back() != '/') {
     path += '/';
   }
 

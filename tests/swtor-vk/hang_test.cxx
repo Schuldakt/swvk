@@ -612,6 +612,26 @@ void checkFaultBinary(test::Checker& checker) {
 
   finish(checker);
 
+  // Without a directory from the user, nothing is written
+  for (const char* const szValue : {"", "none"}) {
+    dakt::filesystem::remove(outputDirectory() / File);
+    gpu::state().vendorBinary.resize(kSmall);
+    ::SetEnvironmentVariableA("SWVK_LOG_PATH", szValue);
+
+    Setup setup(Extension::kFaultBinary);
+    checkText(
+      checker,
+      setup.report(),
+      str::format(kHeader,
+                  "error: Device fault debug info is not written: SWVK_LOG_PATH is not set\n"));
+    checker.check(!dakt::filesystem::exists(outputDirectory() / File)
+                    && !dakt::filesystem::exists(dakt::filesystem::path(File)),
+                  "no dump without a directory");
+    ::SetEnvironmentVariableA("SWVK_LOG_PATH", Directory.c_str());
+  }
+
+  finish(checker);
+
   for (const bool bFailSize : {true, false}) {
     gpu::state().vendorBinary.resize(kSmall);
     (bFailSize ? gpu::state().debugSizeResult : gpu::state().debugDataResult) = VK_INCOMPLETE;

@@ -32,8 +32,8 @@ using WineLogOutputFn = int(__cdecl*)(const char*);
 
 /// @brief Logger
 ///
-/// Logger for one DLL. Creates a text file and writes all log messages to that file. The minimum
-/// level comes from @c SWVK_LOG_LEVEL and the directory from @c SWVK_LOG_PATH.
+/// Logger for one DLL. Writes all log messages to a text file in the directory that @c SWVK_LOG_PATH
+/// names. Without that variable there is no file. The minimum level comes from @c SWVK_LOG_LEVEL.
 class Logger {
 
   public:
@@ -76,10 +76,8 @@ class Logger {
     void                           emitMsg(LogLevel level, const dakt::string& msg);
 
     /// @param base Name of the log file
-    /// @param wineConsole Whether messages already go to Wine's console output
     /// @returns Path of the log file, or an empty string if no file should be written
-    [[nodiscard]] static auto getFileName(const dakt::string& base, bool wineConsole)
-      -> dakt::string;
+    [[nodiscard]] static auto getFileName(const dakt::string& base) -> dakt::string;
 
     [[nodiscard]] static auto getMinLogLevel() -> LogLevel;
 };

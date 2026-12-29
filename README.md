@@ -57,14 +57,15 @@ Environment variables for diagnosis:
 
 | Variable | Meaning |
 | --- | --- |
-| `SWVK_LOG_PATH` | Folder for `swtor_d3d9.log`. The log of the session before is kept as `.1`. |
+| `SWVK_LOG_PATH` | Folder for `swtor_d3d9.log`. **Without it, no log file is written.** The log of the session before is kept as `.1`. |
 | `SWVK_LOG_LEVEL` | `trace`, `debug`, `info` (default), `warn`, `error` or `none`. |
 | `SWVK_FRAME_LOG` | File that receives one line of timings per frame. It grows quickly. |
 | `SWVK_MEMORY_REPORT` | Seconds between memory reports in the log. |
 
 ## Reporting a problem
 
-Set `SWVK_LOG_PATH`, reproduce the problem and attach `swtor_d3d9.log`. Read the log before
+SWVK writes no log unless you ask for one. Set `SWVK_LOG_PATH` to a folder, reproduce the problem and
+attach `swtor_d3d9.log` from that folder. Read the log before
 you post it: it names your graphics card and driver, and it should not contain anything else
 about you.
 
