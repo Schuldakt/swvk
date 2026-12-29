@@ -167,10 +167,11 @@ def replay(folder, trace, arguments, environment):
     start = time.perf_counter()
     (folder / "cache").mkdir(exist_ok=True)
     before, changed = display_mode(), []
-    # The working directory is where our DLL writes its log.
+    # Our DLL writes a log only where SWVK_LOG_PATH says. The dumps of DXVK go to the working directory.
     with subprocess.Popen([folder / "d3dretrace.exe", "--headless", *arguments, trace], cwd=folder,
                           env=os.environ | {"VK_LOADER_LAYERS_DISABLE": "~implicit~",
                                             "SWVK_FORCE_WINDOWED": "1",
+                                            "SWVK_LOG_PATH": str(folder),
                                             "SWVK_CONFIG": APPLICATION_FILTERS,
                                             "SWVK_SHADER_CACHE_PATH": str(folder / "cache"),
                                             "DXVK_SHADER_CACHE_PATH": str(folder / "cache")} | environment,

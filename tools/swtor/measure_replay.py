@@ -474,6 +474,7 @@ def run_once(options, tools, name, label, gate, nvml):
     dll = {"microsoft": Path(os.environ["SystemRoot"]) / "System32" / "d3d9.dll", "dxvk": options.dxvk}.get(name, options.dll)
     environment = os.environ | {
         "VK_LOADER_LAYERS_DISABLE": "~implicit~", "SWVK_FORCE_WINDOWED": "1", "SWVK_NO_DIALOGS": "1",
+        "SWVK_LOG_PATH": str(folder),
         "SWVK_CONFIG": replay.APPLICATION_FILTERS + MODELS.get(name, ""),
         "SWVK_SHADER_CACHE_PATH": str(cache), "DXVK_SHADER_CACHE_PATH": str(cache),
         "__GL_SHADER_DISK_CACHE_PATH": str(driver),
