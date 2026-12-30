@@ -6,6 +6,7 @@
 
 #include <core/config>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 #include <util/singleton.hxx>
 #include <util/thread.hxx>
 #include <vulkan/loader.hxx>
+#include <wsi/monitor.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
@@ -142,7 +144,9 @@ void checkObject(test::Checker& checker) {
     checker.check(Interface->QueryInterface(__uuidof(IUnknown), nullptr) == E_POINTER, "no output");
 
     checker.check(Interface->RegisterSoftwareDevice(nullptr) == D3D_OK, "software device");
-    checker.check(Interface->GetAdapterCount() == 1U, "one adapter for the one device");
+    // One adapter for each display of the desktop, all of the one device, and one without any
+    const auto Displays = static_cast<UINT>(dakt::max<usize>(wsi::enumDisplays(true).size(), 1U));
+    checker.check(Interface->GetAdapterCount() == Displays, "one adapter for each display");
     checker.check(
       Interface->isExtended() == bExtended && Interface->getAdapter(0U)->isExtended() == bExtended,
       "the adapter knows the kind of interface");
