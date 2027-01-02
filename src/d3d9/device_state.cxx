@@ -58,6 +58,7 @@
 #include <swtor-vk/context.hxx>
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/device_info.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/image.hxx>
 #include <swtor-vk/shader.hxx>
@@ -457,13 +458,6 @@ constexpr auto toLayers(const VkImageSubresource& subresource) noexcept
   };
 }
 
-/// @returns Number of samples of a texture that exists
-auto getSampleCount(const D3D9CommonTextureDesc& desc) noexcept -> VkSampleCountFlagBits {
-  VkSampleCountFlagBits result = VK_SAMPLE_COUNT_1_BIT;
-  (void)decodeMultiSampleType(desc.multiSample, desc.multisampleQuality, &result);
-  return result;
-}
-
 /// @returns Whether a sampler of a texture of this kind can use all of its filters
 auto hasMultipleMips(const D3D9CommonTexture* texture) noexcept -> bool {
   return texture != nullptr && texture->desc().mipLevels > 1U;
@@ -712,7 +706,10 @@ void D3D9DeviceEx::updateMainRenderTarget(const D3D9CommonTexture* texture) {
     }
 
     // We need to update the multisample state to account for the changed sample mask
-    const bool bValidSampleMask = texture->desc().multiSample > D3DMULTISAMPLE_NONMASKABLE;
+    const bool bValidSampleMask = texture->desc().multiSample
+                                  > D3DMULTISAMPLE_NONMASKABLE
+                                  && texture->getSampleCount()
+                                  != VK_SAMPLE_COUNT_1_BIT;
 
     if (m_valid_sample_mask != bValidSampleMask) {
       m_valid_sample_mask = bValidSampleMask;
@@ -734,7 +731,7 @@ void D3D9DeviceEx::updateMainRenderTarget(const D3D9CommonTexture* texture) {
   if (m_is_data_target != bIsData) {
     m_is_data_target = bIsData;
 
-    if (getMinAnisotropy() != 0U) {
+    if (getMinAnisotropy() != 0U || m_dlaa_lod_bias != 0.0F) {
       m_texture_slot_tracking.samplerStateDirty = (1U << kD3D9SamplerCount) - 1U;
     }
   }
@@ -1392,7 +1389,7 @@ void D3D9DeviceEx::resolveZ() {
 
   const D3D9CommonTexture& source = *pSource->getCommonTexture();
 
-  if (getSampleCount(pTarget->desc()) != VK_SAMPLE_COUNT_1_BIT) [[unlikely]] {
+  if (pTarget->getSampleCount() != VK_SAMPLE_COUNT_1_BIT) [[unlikely]] {
     Logger::warn("D3D9DeviceEx::ResolveZ: dstSampleCount != 1. Discarding.");
     return;
   }
@@ -1427,12 +1424,13 @@ void D3D9DeviceEx::resolveZ() {
     return;
   }
 
+  const bool bResolve = source.getSampleCount() != VK_SAMPLE_COUNT_1_BIT;
+
   emitCs([cDstImage  = pTarget->getImage(),
           cSrcImage  = source.getImage(),
           cDstLayers = toLayers(dstSubresource),
           cSrcLayers = toLayers(srcSubresource),
-          cResolve =
-            getSampleCount(source.desc()) != VK_SAMPLE_COUNT_1_BIT](SwvkContext* context) -> void {
+          cResolve   = bResolve](SwvkContext* context) -> void {
     const VkExtent3D Extent = cDstImage->mipLevelExtent(cDstLayers.mipLevel);
 
     if (!cResolve) {
@@ -2186,8 +2184,17 @@ auto D3D9DeviceEx::createShaderModule(D3D9ShaderType            type,
    .shaderOptions = m_shader_options,
   };
 
-  return m_shader_modules.getShaderModule(
+  const int64t     Start  = SwvkFrameLog::now();
+  D3D9CommonShader shader = m_shader_modules.getShaderModule(
     *m_device, computeShaderKey(type, bytecode, m_shader_options), Analysis, CreateInfo, bytecode);
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->addEvent(
+      SwvkFrameEvent::kShader, Start, bytecode.size(), shader.getShader()->debugName());
+  }
+
+  return shader;
 }
 
 auto STDMETHODCALLTYPE D3D9DeviceEx::CreateVertexShader(const DWORD*             pFunction,
@@ -2882,18 +2889,12 @@ void D3D9DeviceEx::updateAlphaToCoverageAndAlphaTest() {
       : isValue(states[D3DRS_ADAPTIVETESS_Y], D3D9Format::kATOC) && bAlphaTest;
 
   // Check sample count of RT 0
-  bool isMultisampled = false;
+  const bool bMultisampled    = m_state.renderTargets[0]
+                                != nullptr
+                                && m_state.renderTargets[0]->getCommonTexture()->getSampleCount()
+                                != VK_SAMPLE_COUNT_1_BIT;
 
-  if (m_state.renderTargets[0] != nullptr) {
-    const D3D9CommonTextureDesc& desc = m_state.renderTargets[0]->getCommonTexture()->desc();
-
-    isMultisampled =
-      desc.multiSample
-      >= D3DMULTISAMPLE_2_SAMPLES
-      || (desc.multiSample == D3DMULTISAMPLE_NONMASKABLE && desc.multisampleQuality > 0U);
-  }
-
-  const bool bAlphaToCoverage = bRequested && isMultisampled;
+  const bool bAlphaToCoverage = bRequested && bMultisampled;
 
   if (m_atoc_enabled != bAlphaToCoverage) {
     m_dirty.set(kMultiSampleState);

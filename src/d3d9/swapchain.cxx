@@ -43,6 +43,7 @@
 #include <swtor-vk/cs.hxx>
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/format.hxx>
+#include <swtor-vk/frame_calls.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/image.hxx>
 #include <swtor-vk/memory.hxx>
@@ -296,7 +297,8 @@ auto STDMETHODCALLTYPE D3D9SwapChainEx::Present(const RECT* pSourceRect,
                                                 HWND        hDestWindowOverride,
                                                 const RGNDATA* /*pDirtyRegion*/,
                                                 DWORD dwFlags) -> HRESULT {
-  const auto Lock = parent()->lockDevice();
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kPresentSwapChain);
+  const auto Lock  = parent()->lockDevice();
 
   parent()->setMostRecentlyUsedSwapChain(*this);
 
@@ -872,6 +874,7 @@ auto STDMETHODCALLTYPE D3D9SwapChainEx::GetBackBuffer(UINT iBackBuffer,
 
 auto STDMETHODCALLTYPE D3D9SwapChainEx::GetFrontBufferData(IDirect3DSurface9* pDestSurface)
   -> HRESULT {
+  const auto Timer        = parent()->timeCall(SwvkFrameCall::kGetSwapChainFrontBufferData);
   const auto Lock         = parent()->lockDevice();
 
   // This function can do absolutely everything! Copies the front buffer between formats with an
@@ -1269,6 +1272,18 @@ void D3D9SwapChainEx::setCursorPosition(const D3D9SoftwareCursor& cursor) {
 
 // Parameters and reset
 
+auto D3D9SwapChainEx::getBackBufferExtent(const D3DPRESENT_PARAMETERS& parameters,
+                                          const D3D9Adapter&           adapter) -> VkExtent2D {
+  const wsi::WsiSize Size = parameters.Windowed != FALSE
+                              ? wsi::getWindowSize(parameters.hDeviceWindow)
+                              : wsi::getMonitorClientSize(adapter.getMonitor());
+
+  return {
+   .width  = parameters.BackBufferWidth != 0U ? parameters.BackBufferWidth : Size.width,
+   .height = parameters.BackBufferHeight != 0U ? parameters.BackBufferHeight : Size.height,
+  };
+}
+
 auto D3D9SwapChainEx::normalizePresentParameters(D3DPRESENT_PARAMETERS& parameters) const
   -> const D3DPRESENT_PARAMETERS& {
   if (parameters.hDeviceWindow == nullptr) {
@@ -1277,17 +1292,9 @@ auto D3D9SwapChainEx::normalizePresentParameters(D3DPRESENT_PARAMETERS& paramete
 
   parameters.BackBufferCount = dakt::max(parameters.BackBufferCount, 1U);
 
-  const wsi::WsiSize Size    = parameters.Windowed != FALSE
-                                 ? wsi::getWindowSize(parameters.hDeviceWindow)
-                                 : wsi::getMonitorClientSize(m_adapter->getMonitor());
-
-  if (parameters.BackBufferWidth == 0U) {
-    parameters.BackBufferWidth = Size.width;
-  }
-
-  if (parameters.BackBufferHeight == 0U) {
-    parameters.BackBufferHeight = Size.height;
-  }
+  const VkExtent2D Extent    = getBackBufferExtent(parameters, *m_adapter);
+  parameters.BackBufferWidth  = Extent.width;
+  parameters.BackBufferHeight = Extent.height;
 
   if (parameters.BackBufferFormat == D3DFMT_UNKNOWN) {
     parameters.BackBufferFormat = D3DFMT_X8R8G8B8;

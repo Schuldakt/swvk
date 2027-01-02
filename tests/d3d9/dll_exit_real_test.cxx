@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -95,14 +96,11 @@ auto runChild(dakt::string_view ending) -> int {
   return checker.exitCode();
 }
 
-void run(test::Checker& checker) {
-  ::SetEnvironmentVariableA("VK_LOADER_LAYERS_DISABLE", "~implicit~");
-  test::real::detail::requireDriver(makeRc<vk::LibraryFn>());
-
-  ::SetEnvironmentVariableA("SWVK_LOG_PATH", SWVK_TESTS_LOG_DIR);
-  ::SetEnvironmentVariableA("SWVK_LOG_LEVEL", "info");
-  ::SetEnvironmentVariableA("SWVK_SHADER_CACHE", "0");
-  ::SetEnvironmentVariableA("SWVK_CONFIG", "");
+/// @brief Ends the process in every way
+/// @param config Value of @c SWVK_CONFIG
+/// @param expected What the log has to contain
+void checkEndings(test::Checker& checker, const char* config, dakt::string_view expected) {
+  ::SetEnvironmentVariableA("SWVK_CONFIG", config);
 
   const dakt::filesystem::path Log =
     dakt::filesystem::path(SWVK_TESTS_LOG_DIR) / "real_d3d9_dll_exit_test_d3d9.log";
@@ -126,14 +124,40 @@ void run(test::Checker& checker) {
 
     // The backend writes the messages of the validation layer to the log
     dakt::ifstream stream(Log);
+    bool           found = expected.empty();
     checker.check(stream.is_open(), "there is a log");
 
     for (dakt::string line; dakt::getline(stream, line);) {
+      found = found || line.contains(expected);
+
       if (line.starts_with("error:")) {
         test::real::totals().messages += 1U;
         checker.check(false, line);
       }
     }
+
+    checker.check(found, "the log says that it was used");
+  }
+}
+
+void run(test::Checker& checker) {
+  ::SetEnvironmentVariableA("VK_LOADER_LAYERS_DISABLE", "~implicit~");
+  test::real::detail::requireDriver(makeRc<vk::LibraryFn>());
+
+  ::SetEnvironmentVariableA("SWVK_LOG_PATH", SWVK_TESTS_LOG_DIR);
+  ::SetEnvironmentVariableA("SWVK_LOG_LEVEL", "info");
+  ::SetEnvironmentVariableA("SWVK_SHADER_CACHE", "0");
+
+  checkEndings(checker, "", "");
+
+  constexpr dakt::string_view kLibraryDirectory = SWVK_TESTS_NGX_DLL_DIR;
+
+  // Each start of NVIDIA's runtime also starts their updater
+  if (env::getEnvVar("SWVK_TEST_NGX") == "1" && !kLibraryDirectory.empty()) {
+    test::Checker::phase("with DLAA");
+    checkEndings(checker,
+                 dakt::format("d3d9.dlaa = True;swvk.ngxPath = \"{}\"", kLibraryDirectory).c_str(),
+                 "DLAA: On, ");
   }
 }
 

@@ -24,6 +24,7 @@
 #include <swtor-vk/device_info.hxx>
 #include <swtor-vk/fence.hxx>
 #include <swtor-vk/format.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/framebuffer.hxx>
 #include <swtor-vk/gpu_event.hxx>
@@ -45,6 +46,7 @@
 #include <swtor-vk/util.hxx>
 #include <sync/signal.hxx>
 #include <sync/spinlock.hxx>
+#include <util/sleep.hxx>
 #include <vulkan/loader.hxx>
 
 // This header grows with the port: it includes the header of every subsystem the device uses,
@@ -220,8 +222,15 @@ class SwvkDevice : public RcObject {
     ///
     /// Relevant for descriptor heap usage, since CUDA interop still needs legacy image view and
     /// sampler handles.
+    /// The extension alone does not say so: @ref SwvkNgx uses it as well, but only with views of
+    /// its own.
     [[nodiscard]] auto hasCudaInterop() const noexcept -> bool {
-      return m_features.nvxImageViewHandle != VK_FALSE;
+      return m_features.nvxImageViewHandle != VK_FALSE && !hasNgxExtensions();
+    }
+
+    /// @returns Whether the device was created for DLAA with NVIDIA's NGX
+    [[nodiscard]] auto hasNgxExtensions() const noexcept -> bool {
+      return m_features.hasNgxExtensions();
     }
 
     /// @brief Queries descriptor properties
@@ -248,6 +257,17 @@ class SwvkDevice : public RcObject {
     /// @returns The buffer, or @c nullptr unless hang debugging is enabled
     [[nodiscard]] auto getCheckpointBuffer() noexcept -> SwvkCheckpointBuffer* {
       return m_debug_flags.test(SwvkDebugFlag::kHang) ? &m_checkpoints : nullptr;
+    }
+
+    /// @brief Writes to the log what is known about the loss of the device
+    ///
+    /// Must only be called when @c VK_ERROR_DEVICE_LOST was detected. Does nothing without hang
+    /// debugging, unless the driver reports faults, see @ref SwvkCheckpointBuffer.
+    void logDeviceLoss();
+
+    /// @returns The allocator of all memory of the device
+    [[nodiscard]] auto memoryAllocator() noexcept -> SwvkMemoryAllocator& {
+      return m_objects.memoryManager();
     }
 
     /// @brief Queries default framebuffer size
@@ -439,6 +459,11 @@ class SwvkDevice : public RcObject {
       m_objects.pipelineManager().addKnownPipelines(text);
     }
 
+    /// @copydoc SwvkPipelineManager::setSingleSampled
+    void setSingleSampled(bool isSingleSampled) {
+      m_objects.pipelineManager().setSingleSampled(isSingleSampled);
+    }
+
     /// @brief Prioritizes compilation of a shader
     ///
     /// Does nothing if its compilation has been requested or started before.
@@ -492,6 +517,11 @@ class SwvkDevice : public RcObject {
 
     /// @brief Accesses the log of the frames
     [[nodiscard]] auto frameLog() noexcept -> SwvkFrameLog& { return m_frame_log; }
+
+    /// @returns What records hitches, or null, unless somebody has asked for it
+    [[nodiscard]] auto diagnostics() const noexcept -> SwvkFrameDiagnostics* {
+      return m_diagnostics.get();
+    }
 
     /// @brief Submits a command list
     ///
@@ -554,26 +584,32 @@ class SwvkDevice : public RcObject {
   private:
     // Destroyed last to first: the subsystems before the Vulkan device, and that before the
     // adapter and the instance
-    SwvkOptions            m_options;
+    SwvkOptions         m_options;
 
-    Rc<SwvkInstance>       m_instance;
-    Rc<SwvkAdapter>        m_adapter;
-    Rc<vk::DeviceFn>       m_vkd;
+    Rc<SwvkInstance>    m_instance;
+    Rc<SwvkAdapter>     m_adapter;
+    Rc<vk::DeviceFn>    m_vkd;
 
-    SwvkDebugFlags         m_debug_flags;
-    SwvkDeviceQueueSet     m_queues;
+    SwvkDebugFlags      m_debug_flags;
+    SwvkDeviceQueueSet  m_queues;
 
-    SwvkDeviceFeatures     m_features;
-    SwvkDeviceInfo         m_properties;
+    SwvkDeviceFeatures  m_features;
+    SwvkDeviceInfo      m_properties;
 
-    SwvkDevicePerfHints    m_perf_hints;
-    SwvkObjects            m_objects;
-    SwvkCheckpointBuffer   m_checkpoints;
+    SwvkDevicePerfHints m_perf_hints;
 
-    SwvkShaderOptions      m_shader_options;
+    FineTimer           m_fine_timer;
 
-    mutable sync::Spinlock m_stat_lock;
-    SwvkStatCounters       m_stat_counters;
+    /// Before everything that has something to report
+    dakt::unique_ptr<SwvkFrameDiagnostics> m_diagnostics;
+
+    SwvkObjects                            m_objects;
+    SwvkCheckpointBuffer                   m_checkpoints;
+
+    SwvkShaderOptions                      m_shader_options;
+
+    mutable sync::Spinlock                 m_stat_lock;
+    SwvkStatCounters                       m_stat_counters;
     /// Number of draws when the last frame was presented
     uint64t m_presented_draws      = 0U;
     /// Time that draws had waited for shaders by then, in nanoseconds

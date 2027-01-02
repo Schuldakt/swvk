@@ -7,3 +7,6 @@
 [submodule "include/native/directx"]
 	path = include/native/directx
 	url = https://github.com/misyltoad/mingw-directx-headers.git
+[submodule "NVIDIADLSS"]
+	path = NVIDIADLSS
+	url = https://github.com/NVIDIA/DLSS.git

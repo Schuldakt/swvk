@@ -18,6 +18,8 @@
 #include <d3d9/shaders/convert_x8l8v8u8_comp.hxx>
 #include <d3d9/shaders/convert_yuy2_uyvy_comp.hxx>
 #include <d3d9/shaders/convert_yv12_comp.hxx>
+#include <d3d9/shaders/dlaa_compose_comp.hxx>
+#include <d3d9/shaders/dlaa_view_comp.hxx>
 #include <d3d9/shaders/fixed_function_frag.hxx>
 #include <d3d9/shaders/fixed_function_sample_frag.hxx>
 #include <d3d9/shaders/fixed_function_vert.hxx>
@@ -38,6 +40,9 @@
 #include <swtor-vk/shaders/cursor_vert.hxx>
 #include <swtor-vk/shaders/dummy_frag.hxx>
 #include <swtor-vk/shaders/mipgen_comp.hxx>
+#include <swtor-vk/shaders/motion_vectors_comp.hxx>
+#include <swtor-vk/shaders/object_motion_frag.hxx>
+#include <swtor-vk/shaders/object_motion_vert.hxx>
 #include <swtor-vk/shaders/present_blit_frag.hxx>
 #include <swtor-vk/shaders/present_frag.hxx>
 #include <swtor-vk/shaders/present_ms_blit_frag.hxx>
@@ -60,6 +65,15 @@ constexpr auto kShaders         = dakt::to_array<ShaderCase>({
  {                  .name = "CursorVert",    .code = shaders::kCursorVert,    .model = spv::ExecutionModelVertex},
  {                   .name = "DummyFrag",     .code = shaders::kDummyFrag,  .model = spv::ExecutionModelFragment},
  {                  .name = "MipgenComp",    .code = shaders::kMipgenComp, .model = spv::ExecutionModelGLCompute},
+ {          .name  = "MotionVectorsComp",
+  .code  = shaders::kMotionVectorsComp,
+  .model = spv::ExecutionModelGLCompute                                                                         },
+ {           .name  = "ObjectMotionFrag",
+  .code  = shaders::kObjectMotionFrag,
+  .model = spv::ExecutionModelFragment                                                                          },
+ {           .name  = "ObjectMotionVert",
+  .code  = shaders::kObjectMotionVert,
+  .model = spv::ExecutionModelVertex                                                                            },
  {            .name  = "PresentBlitFrag",
   .code  = shaders::kPresentBlitFrag,
   .model = spv::ExecutionModelFragment                                                                          },
@@ -108,6 +122,12 @@ constexpr auto kShaders         = dakt::to_array<ShaderCase>({
   .model = spv::ExecutionModelGLCompute                                                                         },
  {        .name  = "D3d9ConvertYv12Comp",
   .code  = shaders::kD3d9ConvertYv12Comp,
+  .model = spv::ExecutionModelGLCompute                                                                         },
+ {        .name  = "D3d9DlaaComposeComp",
+  .code  = shaders::kD3d9DlaaComposeComp,
+  .model = spv::ExecutionModelGLCompute                                                                         },
+ {           .name  = "D3d9DlaaViewComp",
+  .code  = shaders::kD3d9DlaaViewComp,
   .model = spv::ExecutionModelGLCompute                                                                         },
  {      .name  = "D3d9FixedFunctionFrag",
   .code  = shaders::kD3d9FixedFunctionFrag,

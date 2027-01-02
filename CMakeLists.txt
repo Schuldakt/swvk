@@ -1,11 +1,11 @@
-# swtor-vk SPDX-License-Identifier: MIT
+# swtor-vk SPDX-License-Identifier: Zlib
 #
 # Targets:
 #
 
 cmake_minimum_required(VERSION 4.4)
 
-project(Swtor-Vk VERSION 1.0.2 LANGUAGES C CXX)
+project(Swtor-Vk VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -28,6 +28,13 @@ add_library(Swtor-Vk)
 # Optional targets that regenerate and check the built-in shaders, if glslang is
 # installed.
 include(cmake/SwvkShaders.cmake)
+
+# DLAA, if NVIDIA's DLSS SDK is there: the submodule NVIDIADLSS
+include(cmake/SwvkNgx.cmake)
+
+# Optimization when linking and with a profile, both off by default
+include(cmake/SwvkOptimize.cmake)
+swvk_optimize(Swtor-Vk)
 
 # Third-party headers: SYSTEM keeps their diagnostics out of the build and out
 # of clang-tidy.
@@ -67,15 +74,13 @@ target_compile_definitions(
   Swtor-Vk
   PUBLIC $<$<CXX_COMPILER_ID:MSVC>:DAKTLIB_HAS_NO_PRAGMA_SYSTEM_HEADER>)
 
-set_target_properties(Swtor-Vk PROPERTIES VERIFY_INTERFACE_HEADER_SETS ON)
-
 target_include_directories(Swtor-Vk PUBLIC $<INSTALL_INTERFACE:include>)
 
 # Target Windows 10 and keep <windows.h> from defining the min and max macros.
 target_compile_definitions(Swtor-Vk PUBLIC NOMINMAX _WIN32_WINNT=0x0A00)
 
 # Window and display management, and GDI device contexts.
-target_link_libraries(Swtor-Vk PUBLIC user32 gdi32)
+target_link_libraries(Swtor-Vk PUBLIC user32 gdi32 winmm)
 
 # Same warning level on every compiler, so a warning seen on one platform is
 # seen on all.

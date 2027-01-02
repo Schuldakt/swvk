@@ -534,6 +534,7 @@ void checkFaults(test::Checker& checker) {
               "error: Device fault 12:\n"
               "error: Page fault\n"
               "error: - Memory address: 0x123456000 - 0x123456fff (type 2)\n"
+              "error:   Not in a chunk of memory\n"
               "error: - Instruction address: 0x123456789 (type 6)\n"
               "error: Vendor fault\n"
               "error: - Error code: 0xabc (0x1f)\n"
@@ -547,7 +548,11 @@ void checkFaults(test::Checker& checker) {
 
   {
     Setup setup(Extension::kFault);
-    checkText(checker, setup.report(), "error: SWVK: Hang detected:\n" + dakt::string(kNoLocation));
+    checkText(checker,
+              setup.report(),
+              "error: SWVK: Hang detected:\n"
+              "error: The driver reports no fault.\n"
+                + dakt::string(kNoLocation));
   }
 
   finish(checker);
@@ -577,6 +582,7 @@ auto readFile(const dakt::filesystem::path& path) -> dakt::string {
 
 void checkFaultBinary(test::Checker& checker) {
   constexpr dakt::string_view kHeader   = "error: SWVK: Hang detected:\n"
+                                          "error: The driver reports no fault.\n"
                                           "error: Cannot determine hang location.\n";
   constexpr usize             kLarge    = 1'000U;
   constexpr usize             kSmall    = 10U;

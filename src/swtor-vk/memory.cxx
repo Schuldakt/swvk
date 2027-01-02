@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
+#include <format>
 #include <iomanip>
 #include <ios>
 #include <memory>
@@ -32,6 +33,8 @@
 #include <swtor-vk/allocator.hxx>
 #include <swtor-vk/descriptor.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
+#include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/instance.hxx>
 #include <swtor-vk/memory.hxx>
 #include <swtor-vk/memory_report.hxx>
@@ -80,6 +83,24 @@ constexpr auto chunkIndexOf(VkDeviceSize address) noexcept -> uint32t {
 /// @returns Offset of an address within its chunk
 constexpr auto chunkOffsetOf(VkDeviceSize address) noexcept -> VkDeviceSize {
   return address & SwvkPageAllocator::kChunkAddressMask;
+}
+
+/// @returns The resource at an offset into a chunk, as text. Mapped chunks do not know theirs.
+[[nodiscard]] auto describeResource(const SwvkMemoryChunk& chunk, VkDeviceSize offset)
+  -> dakt::string {
+  for (const SwvkResourceAllocation* pAllocation : chunk.allocations) {
+    const auto Memory = pAllocation->getMemoryInfo();
+
+    if (offset >= Memory.offset && offset - Memory.offset < Memory.size) {
+      return dakt::format(
+        ", in {} with 0x{:x} bytes at 0x{:x}",
+        pAllocation->getImageInfo().image != VK_NULL_HANDLE ? "an image" : "a buffer",
+        Memory.size,
+        Memory.offset);
+    }
+  }
+
+  return {};
 }
 
 /// @returns Whether an allocation may go to system memory if there is no video memory left
@@ -477,11 +498,28 @@ auto SwvkResourceImageViewMap::createImageView(const SwvkImageViewKey& key)
   return &m_views.emplace(key, createImageDescriptor(m_device, m_image, key)).first->second;
 }
 
+/// @brief Describes a block of memory for the frame diagnostics
+static auto describeMemory(const SwvkMemoryType& type, bool isDedicated) noexcept -> dakt::string {
+  try {
+    return dakt::format("{} memory, type {}{}",
+                        (type.properties.propertyFlags & kDeviceLocal) != 0U ? "video" : "system",
+                        type.index,
+                        isDedicated ? ", for one resource" : "");
+  } catch (...) {
+    // Destructors free memory as well, and nothing may be thrown there
+    dakt::terminate();
+  }
+}
+
 SwvkMemoryType::SwvkMemoryType() noexcept = default;
 
 SwvkMemoryType::~SwvkMemoryType()         = default;
 
 SwvkResourceAllocation::~SwvkResourceAllocation() {
+  destroyObjects();
+}
+
+void SwvkResourceAllocation::destroyObjects() noexcept {
   const auto& vkd = m_allocator->device()->vkd();
 
   // Views have to go before the resource they were created from
@@ -496,8 +534,33 @@ SwvkResourceAllocation::~SwvkResourceAllocation() {
     vkd->vkDestroyImage(vkd->device(), m_image, nullptr);
   }
 
-  if (m_flags.test(SwvkAllocationFlag::kOwnsMemory)) [[unlikely]] {
+  if (m_memory != VK_NULL_HANDLE && m_flags.test(SwvkAllocationFlag::kOwnsMemory)) [[unlikely]] {
     vkd->vkFreeMemory(vkd->device(), m_memory, nullptr);
+  }
+
+  m_buffer = VK_NULL_HANDLE;
+  m_image  = VK_NULL_HANDLE;
+  m_memory = VK_NULL_HANDLE;
+}
+
+void SwvkResourceAllocation::bindPendingImage() noexcept {
+  try {
+    const dakt::scoped_lock Lock(m_allocator->m_bind_mutex);
+
+    // Another thread may have been faster
+    if (!m_is_bind_pending.load(dakt::memory_order_relaxed)) {
+      return;
+    }
+
+    const VkResult Status = m_allocator->bindImageMemory(*this);
+    m_is_bind_pending.store(false, dakt::memory_order_release);
+
+    if (Status != VK_SUCCESS) {
+      Logger::error(str::format("Failed to bind image memory: ", Status));
+    }
+  } catch (...) {
+    // Only locking the mutex and writing to the log can throw
+    dakt::terminate();
   }
 }
 
@@ -512,6 +575,8 @@ auto SwvkResourceAllocation::createBufferView(const SwvkBufferViewKey& key)
 }
 
 auto SwvkResourceAllocation::createImageView(const SwvkImageViewKey& key) -> const SwvkDescriptor* {
+  bindImage();
+
   if (m_image_views == nullptr) [[unlikely]] {
     m_image_views = dakt::make_unique<SwvkResourceImageViewMap>(m_allocator, m_image);
   }
@@ -856,6 +921,8 @@ SwvkMemoryAllocator::SwvkMemoryAllocator(SwvkDevice* device)
 
 SwvkMemoryAllocator::~SwvkMemoryAllocator() {
   try {
+    freeParkedAllocations();
+
     // Free all resources that are still queued up for relocation before destroying any allocator
     // structures
     m_relocations.clear();
@@ -1383,14 +1450,27 @@ auto SwvkMemoryAllocator::createImageResource(const VkImageCreateInfo&  createIn
     allocation->m_flags.set(SwvkAllocationFlag::kFallback);
   }
 
-  status = vkd->vkBindImageMemory(
-    vkd->device(), Image, allocation->m_memory, chunkOffsetOf(allocation->m_address));
+  // The driver would let this thread wait until the present is through. Whoever uses the image
+  // first binds it then.
+  if (AllocationInfo.canDeferBind && m_is_presenting.load()) {
+    allocation->m_is_bind_pending.store(true, dakt::memory_order_release);
+    return allocation;
+  }
+
+  status = bindImageMemory(*allocation);
 
   if (status != VK_SUCCESS) {
     throw SwvkError(str::format("Failed to bind image memory: ", status, describe(createInfo)));
   }
 
   return allocation;
+}
+
+auto SwvkMemoryAllocator::bindImageMemory(const SwvkResourceAllocation& allocation) const
+  -> VkResult {
+  const auto& vkd = m_device->vkd();
+  return vkd->vkBindImageMemory(
+    vkd->device(), allocation.m_image, allocation.m_memory, chunkOffsetOf(allocation.m_address));
 }
 
 auto SwvkMemoryAllocator::allocateDedicatedImage(VkImage                     image,
@@ -1503,6 +1583,7 @@ auto SwvkMemoryAllocator::allocateDeviceMemory(SwvkMemoryType& type,
 
   // Try to allocate memory. If this fails, free any remaining unused memory from the heap and try
   // again.
+  const int64t     Start = SwvkFrameLog::now();
   SwvkDeviceMemory result;
   result.size = Size;
 
@@ -1512,6 +1593,12 @@ auto SwvkMemoryAllocator::allocateDeviceMemory(SwvkMemoryType& type,
     if (vkd->vkAllocateMemory(vkd->device(), &memoryInfo, nullptr, &result.memory) != VK_SUCCESS) {
       return {};
     }
+  }
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->addEvent(
+      SwvkFrameEvent::kMemory, Start, Size, describeMemory(type, next != nullptr));
   }
 
   // Technically redundant if EXT_memory_priority is also supported, but this shouldn't hurt
@@ -1780,14 +1867,48 @@ void SwvkMemoryAllocator::discountAllocation(const SwvkResourceAllocation& alloc
 }
 
 void SwvkMemoryAllocator::freeDeviceMemory(SwvkMemoryType& type, SwvkDeviceMemory memory) {
-  const auto& vkd = m_device->vkd();
+  const auto&  vkd   = m_device->vkd();
+  const int64t Start = SwvkFrameLog::now();
   vkd->vkDestroyBuffer(vkd->device(), memory.buffer, nullptr);
   vkd->vkFreeMemory(vkd->device(), memory.memory, nullptr);
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->addEvent(
+      SwvkFrameEvent::kMemoryFree, Start, memory.size, describeMemory(type, false));
+  }
 
   type.stats.memoryAllocated -= memory.size;
 }
 
 void SwvkMemoryAllocator::freeAllocation(SwvkResourceAllocation* allocation) {
+  // The driver would let this thread wait until the present is through. The thread that presents
+  // looks at the list after that.
+  if (m_is_presenting.load()
+      && allocation->m_flags.any(SwvkAllocationFlag::kOwnsImage, SwvkAllocationFlag::kOwnsMemory)) {
+    const dakt::scoped_lock Lock(m_parked_mutex);
+    allocation->m_next_cached = dakt::exchange(m_parked, allocation);
+    return;
+  }
+
+  freeAllocationNow(allocation);
+}
+
+void SwvkMemoryAllocator::freeParkedAllocations() {
+  SwvkResourceAllocation* pAllocation = nullptr;
+
+  {
+    const dakt::scoped_lock Lock(m_parked_mutex);
+    pAllocation = dakt::exchange(m_parked, nullptr);
+  }
+
+  while (pAllocation != nullptr) {
+    freeAllocationNow(
+      dakt::exchange(pAllocation, dakt::exchange(pAllocation->m_next_cached, nullptr)));
+  }
+}
+
+void SwvkMemoryAllocator::freeAllocationNow(SwvkResourceAllocation* allocation) {
   if (allocation->m_flags.test(SwvkAllocationFlag::kClearOnFree)
       && allocation->m_map_ptr
       != nullptr) {
@@ -1806,6 +1927,10 @@ void SwvkMemoryAllocator::freeAllocation(SwvkResourceAllocation* allocation) {
     return;
   }
 
+  // Without the lock, or every thread that allocates memory would wait for the driver as well. The
+  // image has to be gone before its memory is. Upstream does it the other way around.
+  allocation->destroyObjects();
+
   const dakt::scoped_lock Lock(m_mutex);
   SwvkMemoryPool*         pEmptied = nullptr;
 
@@ -1814,7 +1939,7 @@ void SwvkMemoryAllocator::freeAllocation(SwvkResourceAllocation* allocation) {
     pType->stats.memoryUsed -= allocation->m_size;
 
     if (allocation->m_flags.test(SwvkAllocationFlag::kOwnsMemory)) [[unlikely]] {
-      // We free the actual allocation later, just update stats here.
+      // The memory itself is gone already, just update stats here.
       pType->stats.memoryAllocated -= allocation->m_size;
       pType->dedicatedAllocations.remove(allocation);
     } else {
@@ -1833,8 +1958,6 @@ void SwvkMemoryAllocator::freeAllocation(SwvkResourceAllocation* allocation) {
     }
   }
 
-  // Destroys the image, which has to happen before its memory goes away. Upstream does it the other
-  // way around.
   m_allocation_pool.free(allocation);
 
   if (pEmptied
@@ -2327,6 +2450,30 @@ void SwvkMemoryAllocator::determineMemoryTypesWithPropertyFlags() {
   }
 }
 
+auto SwvkMemoryAllocator::describeAddress(VkDeviceAddress address) -> dakt::string {
+  const dakt::scoped_lock Lock(m_mutex);
+
+  for (uint32t i = 0U; i < m_mem_type_count; i++) {
+    for (const SwvkMemoryPool* pPool : {&m_mem_types[i].devicePool, &m_mem_types[i].mappedPool}) {
+      for (const SwvkMemoryChunk& chunk : pPool->chunks) {
+        const VkDeviceAddress Base = chunk.memory.gpuVa;
+
+        if (Base == 0U || address < Base || address - Base >= chunk.memory.size) {
+          continue;
+        }
+
+        return dakt::format("In a chunk of memory type {}, 0x{:x} of 0x{:x} bytes{}",
+                            i,
+                            address - Base,
+                            chunk.memory.size,
+                            describeResource(chunk, address - Base));
+      }
+    }
+  }
+
+  return "Not in a chunk of memory";
+}
+
 auto SwvkMemoryAllocator::getMemoryStats(uint32t heap) const -> SwvkMemoryStats {
   SwvkMemoryStats result;
 
@@ -2466,6 +2613,8 @@ void SwvkMemoryAllocator::lockResourceGpuAddress(const Rc<SwvkResourceAllocation
 }
 
 void SwvkMemoryAllocator::performTimedTasks() {
+  freeParkedAllocations();
+
   // This function shouldn't be called concurrently, so checking and updating the deadline is fine
   // without taking the global lock
   const HighResolutionClock::time_point CurrentTime = HighResolutionClock::now();

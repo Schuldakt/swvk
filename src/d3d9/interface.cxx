@@ -493,7 +493,7 @@ D3D9InterfaceEx::CreateDeviceEx(UINT                   adapter,
       return Result;
     }
 
-    *ppReturnedDeviceInterface = Device.ref();
+    *ppReturnedDeviceInterface = ref(Device->getInterface());
   } catch (const SwvkError& error) {
     Logger::error(error.msg());
     return D3DERR_NOTAVAILABLE;

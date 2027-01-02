@@ -439,7 +439,8 @@ inline auto makeCoordinateShader() -> dxbc_spv::sm3::test::Bytecode {
 
 /// @returns A pixel shader with the texture s0 plus c0 as the color. The z coordinate for the
 ///          texture, which is what depth is compared with, is c1.
-inline auto makeTextureShader() -> dxbc_spv::sm3::test::Bytecode {
+/// @param isExplicit Whether the level of detail is c1.w, with @c texldl
+inline auto makeTextureShader(bool isExplicit = false) -> dxbc_spv::sm3::test::Bytecode {
   using namespace dxbc_spv::sm3;
   using namespace dxbc_spv::sm3::test;
 
@@ -454,7 +455,7 @@ inline auto makeTextureShader() -> dxbc_spv::sm3::test::Bytecode {
          {makeTextureType(TextureType::kTexture2D), makeDst(RegisterType::kSampler, 0U)})
     .add(OpCode::kMov, {makeDst(RegisterType::kTemp, 0U, kXy), makeSrc(RegisterType::kInput, 0U)})
     .add(OpCode::kMov, {makeDst(RegisterType::kTemp, 0U, kZw), makeSrc(RegisterType::kConst, 1U)})
-    .add(OpCode::kTexLd,
+    .add(isExplicit ? OpCode::kTexLdl : OpCode::kTexLd,
          {makeDst(RegisterType::kTemp, 1U),
           makeSrc(RegisterType::kTemp, 0U),
           makeSrc(RegisterType::kSampler, 0U)})

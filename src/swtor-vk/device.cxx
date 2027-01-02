@@ -29,6 +29,7 @@
 #include <swtor-vk/device_info.hxx>
 #include <swtor-vk/fence.hxx>
 #include <swtor-vk/format.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/framebuffer.hxx>
 #include <swtor-vk/gpu_event.hxx>
@@ -320,6 +321,10 @@ SwvkDevice::SwvkDevice(Rc<SwvkInstance>              instance,
     , m_features(caps.getFeatures())
     , m_properties(caps.getProperties())
     , m_perf_hints(getPerfHints())
+    , m_fine_timer(static_cast<uint32t>(config().timerPeriod))
+    , m_diagnostics(
+        SwvkFrameDiagnostics::create(vk::fixedString(m_properties.core.properties.deviceName),
+                                     m_properties.driverVersion.toString()))
     , m_objects(this)
     , m_checkpoints(this)
     , m_shader_options(determineShaderOptions())
@@ -327,6 +332,10 @@ SwvkDevice::SwvkDevice(Rc<SwvkInstance>              instance,
   // Cached shaders are not converted, so there would be nothing to dump
   if (env::getEnvVar("SWVK_SHADER_CACHE") != "0" && SwvkShader::getShaderDumpPath().empty()) {
     m_shader_cache = SwvkShaderCache::getInstance();
+  }
+
+  if (m_fine_timer.isActive()) {
+    Logger::info(str::format("Timer period: ", config().timerPeriod, " ms"));
   }
 
   logBindingModel();
@@ -749,6 +758,14 @@ void SwvkDevice::waitForResource(const SwvkPagedResource& resource, SwvkAccess a
 
   addStatCtr(SwvkStatCounter::kGpuSyncCount, 1U);
   addStatCtr(SwvkStatCounter::kGpuSyncTicks, getElapsedTicks(Start));
+}
+
+void SwvkDevice::logDeviceLoss() {
+  if (m_debug_flags.test(SwvkDebugFlag::kHang)
+      || m_features.khrDeviceFault.deviceFault
+      != VK_FALSE) {
+    m_checkpoints.printHangInfo();
+  }
 }
 
 void SwvkDevice::waitForIdle() {

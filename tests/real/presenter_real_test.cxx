@@ -8,9 +8,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <ratio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,9 +28,11 @@
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/device_info.hxx>
 #include <swtor-vk/image.hxx>
+#include <swtor-vk/memory.hxx>
 #include <swtor-vk/presenter.hxx>
 #include <sync/signal.hxx>
 #include <util/error.hxx>
+#include <util/thread.hxx>
 #include <util/time.hxx>
 #include <vulkan/loader.hxx>
 #include <vulkan/names.hxx> // IWYU pragma: keep (stream operators)
@@ -421,6 +425,86 @@ void checkColorSpaces(test::Checker& checker, const HiddenWindow& window) {
   finish(checker, real);
 }
 
+/// @brief Creates, uses and drops textures on another thread while images are presented
+///
+/// The driver would let that thread wait for each present. The window is hidden, so the driver
+/// waits for the GPU in there. How long the thread took is only printed, since other programs keep
+/// the machine busy as well.
+void checkTexturesDuringPresents(test::Checker& checker, const HiddenWindow& window) {
+  using Microseconds                   = dakt::chrono::duration<double, dakt::micro>;
+
+  constexpr int              kPresents = 200;
+  constexpr VkExtent3D       kExtent   = {.width = 512U, .height = 512U, .depth = 1U};
+
+  constexpr SwvkImageViewKey kView     = {
+   .viewType   = VK_IMAGE_VIEW_TYPE_2D,
+   .usage      = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+   .format     = VK_FORMAT_B8G8R8A8_UNORM,
+   .aspects    = VK_IMAGE_ASPECT_COLOR_BIT,
+   .mipCount   = 1U,
+   .layerCount = 1U,
+  };
+
+  RealDevice real(checker);
+
+  {
+    SwvkImageCreateInfo info;
+    info.format      = kView.format;
+    info.sampleCount = VK_SAMPLE_COUNT_1_BIT;
+    info.extent      = kExtent;
+    info.numLayers   = 1U;
+    info.mipLevels   = 1U;
+    info.usage       = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.stages      = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    info.access      = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    info.layout      = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+
+    dakt::atomic<bool> stopped = {false};
+    dakt::atomic<bool> usable  = {true};
+    usize              count   = 0U;
+    Microseconds       longest = {};
+
+    Thread             worker([&]() -> void {
+      while (!stopped.load()) {
+        const auto    Start = HighResolutionClock::now();
+        Rc<SwvkImage> image = real.device()->createImage(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        const Microseconds Created = HighResolutionClock::now() - Start;
+
+        // Every other texture is dropped without having been used
+        if (count % 2U == 0U && image->createView(kView)->handle() == VK_NULL_HANDLE) {
+          usable = false;
+        }
+
+        const auto Drop             = HighResolutionClock::now();
+        image                       = nullptr;
+        const Microseconds Dropped  = HighResolutionClock::now() - Drop;
+
+        longest                     = dakt::max({longest, Created, Dropped});
+        count                      += 1U;
+      }
+    });
+
+    Renderer           renderer(checker, real, window);
+    renderer.presenter().setSyncInterval(0U);
+    renderer.run(kPresents);
+
+    stopped = true;
+    worker.join();
+
+    checker.check(count != 0U && usable, "textures can be used during presents");
+    dakt::cout
+      << "  "
+      << count
+      << " textures during "
+      << kPresents
+      << " presents, longest creation or release "
+      << longest.count()
+      << " us\n";
+  }
+
+  finish(checker, real);
+}
+
 void run(test::Checker& checker) {
   const HiddenWindow Window;
 
@@ -433,6 +517,7 @@ void run(test::Checker& checker) {
 
   checkFrameRateLimit(checker, Window);
   checkColorSpaces(checker, Window);
+  checkTexturesDuringPresents(checker, Window);
 }
 
 } // namespace

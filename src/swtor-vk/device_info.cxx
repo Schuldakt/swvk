@@ -948,6 +948,17 @@ constexpr auto kFeatures = dakt::to_array<FeatureEntry>({
    .feature = [](SwvkDeviceFeatures& features) noexcept -> VkBool32& { return features.nvxImageViewHandle; },
    .required = false, .name = "nvxImageViewHandle",
   },
+  // Only for NVIDIA's NGX, together with the two above
+  {
+   .extension = &SwvkDeviceExtensionInfo::khrBufferDeviceAddress,
+   .feature = [](SwvkDeviceFeatures& features) noexcept -> VkBool32& { return features.khrBufferDeviceAddress; },
+   .required = false, .name = "khrBufferDeviceAddress",
+  },
+  {
+   .extension = &SwvkDeviceExtensionInfo::khrPushDescriptor,
+   .feature = [](SwvkDeviceFeatures& features) noexcept -> VkBool32& { return features.khrPushDescriptor; },
+   .required = false, .name = "khrPushDescriptor",
+  },
   // Intel device info, used to detect the GPU architecture generation
   {
    .extension = &SwvkDeviceExtensionInfo::intelDeviceInfo,
@@ -1016,6 +1027,7 @@ void chainFeatures(const SwvkDeviceExtensionInfo& extensions, SwvkDeviceFeatures
   chainStruct(&extensions.extSwapchainMaintenance1, features.core, features.extSwapchainMaintenance1);
   chainStruct(&extensions.extTransformFeedback, features.core, features.extTransformFeedback);
   chainStruct(&extensions.extVertexAttributeDivisor, features.core, features.extVertexAttributeDivisor);
+  markExtension(extensions.khrBufferDeviceAddress, features.khrBufferDeviceAddress);
   markExtension(extensions.khrCalibratedTimestamps, features.khrCalibratedTimestamps);
   chainStruct(&extensions.khrDeviceFault, features.core, features.khrDeviceFault);
   chainStruct(&extensions.khrDynamicRenderingLocalRead, features.core, features.khrDynamicRenderingLocalRead);
@@ -1035,6 +1047,7 @@ void chainFeatures(const SwvkDeviceExtensionInfo& extensions, SwvkDeviceFeatures
   chainStruct(&extensions.khrPresentId2, features.core, features.khrPresentId2);
   chainStruct(&extensions.khrPresentWait, features.core, features.khrPresentWait);
   chainStruct(&extensions.khrPresentWait2, features.core, features.khrPresentWait2);
+  markExtension(extensions.khrPushDescriptor, features.khrPushDescriptor);
   chainStruct(&extensions.khrShaderFloatControls2, features.core, features.khrShaderFloatControls2);
   chainStruct(&extensions.khrShaderSubgroupUniformControlFlow, features.core, features.khrShaderSubgroupUniformControlFlow);
   chainStruct(&extensions.khrShaderUntypedPointers, features.core, features.khrShaderUntypedPointers);
@@ -1509,6 +1522,37 @@ void SwvkDeviceCapabilities::disableUnusedSparseFeatures() noexcept {
   }
 }
 
+void SwvkDeviceCapabilities::disableUnusedNvxFeatures(const SwvkInstance& instance,
+                                                      bool                safeMode) {
+  SwvkDeviceFeatures& features = m_features_supported;
+
+  // All of them or none
+  const bool          bNgx     = instance.ngxLibrary()
+                                 && !safeMode
+                                 && m_properties.vk12.driverID
+                                 == VK_DRIVER_ID_NVIDIA_PROPRIETARY
+                                 && features.vk12.bufferDeviceAddress
+                                 != VK_FALSE
+                                 && features.hasNgxExtensions();
+
+  if (!bNgx) {
+    features.khrBufferDeviceAddress = VK_FALSE;
+    features.khrPushDescriptor      = VK_FALSE;
+  }
+
+  // CUDA interop is unnecessary on 32-bit, no games use it. These extensions can also cause
+  // device creation errors for unknown reasons.
+  const bool bInterop = !env::is32BitHostPlatform()
+                        && env::isWineVulkan()
+                        && !safeMode
+                        && instance.options().enableNvCudaInterop;
+
+  if (!bNgx && !bInterop) {
+    features.nvxBinaryImport    = VK_FALSE;
+    features.nvxImageViewHandle = VK_FALSE;
+  }
+}
+
 void SwvkDeviceCapabilities::disableUnusedFeatures(const SwvkInstance& instance, bool safeMode) {
   SwvkDeviceFeatures& features = m_features_supported;
 
@@ -1519,15 +1563,7 @@ void SwvkDeviceCapabilities::disableUnusedFeatures(const SwvkInstance& instance,
     features.khrUnifiedImageLayouts.unifiedImageLayouts = VK_FALSE;
   }
 
-  if (env::is32BitHostPlatform()
-      || !env::isWineVulkan()
-      || safeMode
-      || !instance.options().enableNvCudaInterop) {
-    // CUDA interop is unnecessary on 32-bit, no games use it. These extensions can also cause
-    // device creation errors for unknown reasons.
-    features.nvxBinaryImport    = VK_FALSE;
-    features.nvxImageViewHandle = VK_FALSE;
-  }
+  disableUnusedNvxFeatures(instance, safeMode);
 
   // Reflex is broken on 32-bit
   bool enableReflex = !env::is32BitHostPlatform();
@@ -1582,7 +1618,12 @@ void SwvkDeviceCapabilities::disableUnusedFeatures(const SwvkInstance& instance,
 
   // Disable debug extensions if hang debugging is disabled
   if (!instance.debugFlags().test(SwvkDebugFlag::kHang)) {
-    features.khrDeviceFault.deviceFault             = VK_FALSE;
+    // NVIDIA's NGX records commands that nobody but the driver can check. If the device is lost
+    // with it, the address of the fault is the only thing that says why.
+    if (!features.hasNgxExtensions()) {
+      features.khrDeviceFault.deviceFault = VK_FALSE;
+    }
+
     features.khrDeviceFault.deviceFaultVendorBinary = VK_FALSE;
     features.amdBufferMarker                        = VK_FALSE;
     features.nvDeviceDiagnosticCheckpoints          = VK_FALSE;

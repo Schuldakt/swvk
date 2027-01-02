@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <format>
 #include <span>
 #include <string_view>
 #include <thread>
@@ -522,6 +523,24 @@ void checkSuballocation(test::Checker& checker) {
                     == memoryOf(first).address
                     + B.offset,
                   "addresses are those of the ranges");
+    checker.check(fixture.allocator.describeAddress(B.gpuAddress + 1U)
+                    == dakt::format("In a chunk of memory type {}, 0x{:x} of 0x{:x} bytes, in a "
+                                    "buffer with 0x{:x} bytes at 0x{:x}",
+                                    kVidmemType,
+                                    B.offset + 1U,
+                                    kMinChunk,
+                                    B.size,
+                                    B.offset),
+                  "an address leads to the buffer that is there");
+    checker.check(fixture.allocator.describeAddress(memoryOf(first).address + kMinChunk - 1U)
+                    == dakt::format("In a chunk of memory type {}, 0x{:x} of 0x{:x} bytes",
+                                    kVidmemType,
+                                    kMinChunk - 1U,
+                                    kMinChunk),
+                  "or to a part of the chunk without one");
+    checker.check(fixture.allocator.describeAddress(memoryOf(first).address + kMinChunk)
+                    == "Not in a chunk of memory",
+                  "or to nothing");
     checker.check(
       first->getMemoryInfo().offset == A.offset && first->getMemoryProperties() == kVidmem,
       "memory info");
@@ -1261,6 +1280,76 @@ void checkImages(test::Checker& checker) {
   checkLeaks(checker);
 }
 
+/// @brief While an image is presented, nothing is done that NVIDIA's driver would delay
+void checkPresenting(test::Checker& checker) {
+  constexpr uint32t          kExtent = 64U;
+
+  constexpr SwvkImageViewKey kKey    = {
+   .viewType   = VK_IMAGE_VIEW_TYPE_2D,
+   .usage      = VK_IMAGE_USAGE_SAMPLED_BIT,
+   .format     = VK_FORMAT_R8G8B8A8_UNORM,
+   .layout     = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+   .aspects    = VK_IMAGE_ASPECT_COLOR_BIT,
+   .mipCount   = 1U,
+   .layerCount = 1U,
+  };
+
+  const auto IsBound = [](const Rc<SwvkResourceAllocation>& allocation) -> bool {
+    return fake::fromHandle<fake::Image>(allocation->getImageInfo().image).memory
+           == &memoryOf(allocation);
+  };
+
+  {
+    Fixture    fixture;
+    const auto Create = [&fixture](bool canDeferBind) -> Rc<SwvkResourceAllocation> {
+      return fixture.allocator.createImageResource(Fixture::makeImageInfo(kExtent, 0U),
+                                                   {
+                                                    .resourceCookie = 1U,
+                                                    .properties     = kVidmem,
+                                                    .mode           = {},
+                                                    .canDeferBind   = canDeferBind,
+                                                   },
+                                                   nullptr);
+    };
+
+    auto before = Create(true);
+    checker.check(IsBound(before), "an image is bound at once without a present");
+
+    fixture.allocator.setPresenting(true);
+    checker.check(IsBound(Create(false)), "and during one, unless that can be put off");
+
+    auto       unused = Create(true);
+    auto       used   = Create(true);
+    const auto Viewed = Create(true);
+    checker.check(!IsBound(unused) && !IsBound(used) && !IsBound(Viewed),
+                  "an image is not bound during a present");
+
+    used->bindImage();
+    used->bindImage();
+    static_cast<void>(Viewed->createImageView(kKey));
+    checker.check(!IsBound(unused) && IsBound(used) && IsBound(Viewed), "its first use binds it");
+
+    // The one from above is parked already
+    const usize Alive = fake::state().images.size();
+    before            = nullptr;
+    unused            = nullptr;
+    checker.check(fake::state().images.size() == Alive, "no image is destroyed during a present");
+
+    fixture.allocator.setPresenting(false);
+    used = nullptr;
+    checker.check(fake::state().images.size() == Alive - 1U, "one is without a present");
+
+    fixture.allocator.performTimedTasks();
+    checker.check(fake::state().images.size() == 1U, "the others are after it");
+
+    // Never bound, and only destroyed with the allocator
+    fixture.allocator.setPresenting(true);
+    static_cast<void>(Create(true));
+  }
+
+  checkLeaks(checker);
+}
+
 void checkImport(test::Checker& checker) {
   constexpr uint32t kExtent = 64U;
 
@@ -1838,6 +1927,7 @@ auto run() -> int {
   checkPriorities(checker);
   checkDedicatedBuffers(checker);
   checkImages(checker);
+  checkPresenting(checker);
   checkImport(checker);
   checkBufferViews(checker);
   checkImageViews(checker);

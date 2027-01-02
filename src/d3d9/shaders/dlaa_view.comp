@@ -1,0 +1,52 @@
+#version 460
+
+#extension GL_EXT_samplerless_texture_functions : enable
+
+// Replaces the picture of the scene with what DLAA knows about it: the distance of each pixel, or
+// the camera that it belongs to.
+
+#define VIEW_DEPTH  1
+#define VIEW_CAMERA 2
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) writeonly uniform image2D dst;
+
+layout(binding = 1) uniform texture2D depth_buffer;
+
+layout(push_constant) uniform view_args_t {
+  uvec2 extent;
+  // Depth is scale + offset / distance, for the world and for the sky
+  vec2  world;
+  vec2  sky;
+  uint  mode;
+} args;
+
+const float FAR_DISTANCE = 1000.0f;
+// A person is a fraction of a unit high. This spreads the brightness over what is near.
+const float SPREAD       = 100.0f;
+
+// Near is bright. Logarithmic, because most of the scene is near.
+float shade(float dist) {
+  return 1.0f - clamp(log2(1.0f + dist * SPREAD) / log2(1.0f + FAR_DISTANCE * SPREAD), 0.0f, 0.9f);
+}
+
+void main() {
+  ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+  if (any(greaterThanEqual(uvec2(pos), args.extent)))
+    return;
+
+  float depth  = texelFetch(depth_buffer, pos, 0).r;
+  bool  is_sky = depth >= args.world.x;
+  vec2  map    = is_sky ? args.sky : args.world;
+  float light  = depth < 1.0f && map.y != 0.0f ? shade(map.y / (depth - map.x)) : 0.1f;
+  vec3  color  = vec3(light);
+
+  if (args.mode == VIEW_CAMERA)
+    color *= is_sky ? vec3(0.2f, 0.5f, 1.0f) : vec3(1.0f, 0.6f, 0.2f);
+  else if (is_sky)
+    color *= vec3(0.6f, 0.8f, 1.0f);
+
+  imageStore(dst, pos, vec4(color, 1.0f));
+}

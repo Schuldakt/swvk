@@ -144,6 +144,9 @@ def frame_calls(tools, trace, work):
 
 def prepare(tools, folder, dll, profile):
     folder.mkdir(parents=True, exist_ok=True)
+    if (folder / "nvngx_dlss.dll").exists():
+        # Next to the program, it turns DLAA on. Whoever wants that sets swvk.ngxPath.
+        sys.exit(f"{folder} has a nvngx_dlss.dll, so every replay there would have DLAA. Remove it.")
     shutil.copy2(tools / "D3Dcompiler_47.dll", folder / "D3Dcompiler_47.dll")
     program = (tools / "d3dretrace.exe").read_bytes()
     # The names of properties in the header of the trace. The copy does not find them any more, so it
@@ -160,6 +163,11 @@ def prepare(tools, folder, dll, profile):
         (folder / "d3d9.dll").unlink(missing_ok=True)
 
 
+def own_environment():
+    """Return the environment without the recordings of game sessions, which a replay would overwrite."""
+    return {name: value for name, value in os.environ.items() if name.upper() not in ("SWVK_FRAME_LOG", "SWVK_HITCH_LOG")}
+
+
 def replay(folder, trace, arguments, environment):
     """Run d3dretrace in the folder and return its exit code, the kept output and the seconds."""
     for log in folder.glob("*.log"):
@@ -169,7 +177,7 @@ def replay(folder, trace, arguments, environment):
     before, changed = display_mode(), []
     # Our DLL writes a log only where SWVK_LOG_PATH says. The dumps of DXVK go to the working directory.
     with subprocess.Popen([folder / "d3dretrace.exe", "--headless", *arguments, trace], cwd=folder,
-                          env=os.environ | {"VK_LOADER_LAYERS_DISABLE": "~implicit~",
+                          env=own_environment() | {"VK_LOADER_LAYERS_DISABLE": "~implicit~",
                                             "SWVK_FORCE_WINDOWED": "1",
                                             "SWVK_LOG_PATH": str(folder),
                                             "SWVK_CONFIG": APPLICATION_FILTERS,

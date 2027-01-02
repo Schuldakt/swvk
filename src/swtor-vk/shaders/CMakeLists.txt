@@ -12,6 +12,9 @@ target_sources(
       generated/swtor-vk/shaders/cursor_vert.hxx
       generated/swtor-vk/shaders/dummy_frag.hxx
       generated/swtor-vk/shaders/mipgen_comp.hxx
+      generated/swtor-vk/shaders/motion_vectors_comp.hxx
+      generated/swtor-vk/shaders/object_motion_frag.hxx
+      generated/swtor-vk/shaders/object_motion_vert.hxx
       generated/swtor-vk/shaders/present_blit_frag.hxx
       generated/swtor-vk/shaders/present_frag.hxx
       generated/swtor-vk/shaders/present_ms_blit_frag.hxx

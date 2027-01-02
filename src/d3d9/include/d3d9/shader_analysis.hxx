@@ -199,6 +199,20 @@ class D3D9ShaderAnalysis {
       return m_used_samplers;
     }
 
+    /// @returns Samplers that the shader reads with a level of detail of its own (@c texldl) at
+    ///          least once, numbered as in @ref getSamplerMask
+    [[nodiscard]] auto getExplicitLodMask() const noexcept -> D3D9SamplerMask {
+      return m_explicit_lod_samplers;
+    }
+
+    /// @returns Register of the constant below which FXAA leaves the contrast of a pixel alone, or
+    ///          nothing if the shader has no FXAA
+    ///
+    /// The game's shaders have the names of the FXAA library in their constant tables.
+    [[nodiscard]] auto getFxaaThreshold() const noexcept -> const dakt::optional<uint32t>& {
+      return m_fxaa_threshold;
+    }
+
     /// @returns Declared inputs of a vertex shader
     [[nodiscard]] auto getInputSignature() const noexcept -> const D3D9InputSignature& {
       return m_input_signature;
@@ -221,11 +235,13 @@ class D3D9ShaderAnalysis {
 
     D3D9ShaderConstantsInfo       m_constants;
     D3D9ImmediateConstantsInfo    m_immediate_constants;
-    const D3D9ConstantBufferCopy* m_constant_layout     = nullptr;
+    const D3D9ConstantBufferCopy* m_constant_layout       = nullptr;
 
-    D3D9SamplerMask               m_used_samplers       = 0U;
-    uint32t                       m_flat_shading_mask   = 0U;
-    D3D9RenderTargetMask          m_used_render_targets = 0U;
+    D3D9SamplerMask               m_used_samplers         = 0U;
+    D3D9SamplerMask               m_explicit_lod_samplers = 0U;
+    uint32t                       m_flat_shading_mask     = 0U;
+    D3D9RenderTargetMask          m_used_render_targets   = 0U;
+    dakt::optional<uint32t>       m_fxaa_threshold;
 
     D3D9InputSignature            m_input_signature;
 

@@ -18,6 +18,7 @@
 
 #include <com/include.hxx>
 #include <com/pointer.hxx>
+#include <d3d9/device_access.hxx>
 #include <d3d9/device_setup.hxx>
 #include <d3d9/draw_canvas.hxx>
 #include <d3d9/include.hxx>
@@ -318,6 +319,61 @@ void checkBiasOption(test::Checker& checker) {
   }
 }
 
+/// @brief A level that the shader chooses is the one that is read, with and without DLAA
+///
+/// Vulkan adds the bias of the sampler to it, which Direct3D 9 does with that of the application.
+void checkExplicitLevel(test::Checker& checker) {
+  constexpr double kTolerance                   = 0.05;
+  constexpr float  kLevel                       = 3.0F;
+  constexpr float  kGameBias                    = 0.5F;
+  constexpr float  kDlaaBias                    = -0.5F;
+  // The level of the hardware is that of drawEven(), the other one is in c1.w
+  static constexpr dakt::array<float, 4> kZero  = {};
+  static constexpr dakt::array<float, 4> kDepth = {0.0F, 0.0F, 0.0F, kLevel};
+
+  test::real::forEachModel(
+    checker,
+    [&checker](const RealDevice& real) -> void {
+      if (!canDraw(real)) {
+        return;
+      }
+
+      const DeviceSetup        Setup(real.device());
+      const Canvas             Target(Setup);
+      const test::d3d9::Access Internals(Setup.device());
+      const auto               Texture = createLevels(Target);
+      const float              fTexels = dakt::exp2(kLevel);
+
+      const auto               LevelOf = [&](bool isExplicit, bool isDlaa, float bias) -> double {
+        const auto Shader = Target.createPixelShader(test::draw::makeTextureShader(isExplicit));
+        Internals.applyDlaaActivity(isDlaa);
+        Target->SetPixelShader(Shader.ptr());
+        Target->SetPixelShaderConstantF(0U, kZero.data(), 1U);
+        Target->SetPixelShaderConstantF(1U, kDepth.data(), 1U);
+        Target->SetSamplerState(0U, D3DSAMP_MIPMAPLODBIAS, dakt::bit_cast<DWORD>(bias));
+        const Image Picture = drawEven(Target, Texture.ptr(), fTexels, fTexels, D3DTEXF_LINEAR, 1U);
+        Target->SetPixelShader(nullptr);
+        return grayOf(Picture) / kLevelStep;
+      };
+
+      const auto IsNear = [](double level, float expected) -> bool {
+        return dakt::abs(level - double{expected}) < kTolerance;
+      };
+
+      for (const float fBias : {kNoBias, kGameBias}) {
+        checker.check(IsNear(LevelOf(true, false, fBias), kLevel + fBias),
+                      "the level of the shader");
+        checker.check(IsNear(LevelOf(true, true, fBias), kLevel + fBias), "the same with DLAA");
+        checker.check(IsNear(LevelOf(false, false, fBias), kLevel + fBias), "that of the hardware");
+        checker.check(IsNear(LevelOf(false, true, fBias), kLevel + fBias + kDlaaBias),
+                      "is finer with DLAA");
+      }
+
+      Setup->flush();
+    },
+    {.config = "d3d9.samplerAnisotropy = 0"});
+}
+
 /// @brief Textures with one level are filtered as well, if and only if the application asks for it
 void checkOneLevel(test::Checker& checker) {
   // A row of pixels covers a row of black and one of white texels
@@ -360,18 +416,19 @@ void checkOneLevel(test::Checker& checker) {
 void run(test::Checker& checker) {
   checkMips(checker);
   checkBiasOption(checker);
+  checkExplicitLevel(checker);
   checkOneLevel(checker);
 
   constexpr LONG   kFarRows   = kHalf / 2;
   constexpr double kClearly   = 1.25;
 
-  const auto       Default    = drawModels(checker, "");
-  const auto       Controlled = drawModels(checker, "d3d9.samplerAnisotropy = 0");
+  const auto       Forced     = drawModels(checker, "d3d9.samplerAnisotropy = 16");
+  const auto       Controlled = drawModels(checker, "");
 
-  checker.check(!Default.empty() && Default.size() == Controlled.size(), "there are pictures");
+  checker.check(!Forced.empty() && Forced.size() == Controlled.size(), "there are pictures");
 
-  for (usize i = 0U; i < dakt::min(Default.size(), Controlled.size()); i++) {
-    const Pictures& forced     = Default[i];
+  for (usize i = 0U; i < dakt::min(Forced.size(), Controlled.size()); i++) {
+    const Pictures& forced     = Forced[i];
     const Pictures& plain      = Controlled[i];
     const double    dForced    = contrastOf(forced.linear, kFarRows, kHalf);
     const double    dTrilinear = contrastOf(plain.linear, kFarRows, kHalf);

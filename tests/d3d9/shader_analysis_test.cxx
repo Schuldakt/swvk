@@ -367,6 +367,65 @@ void checkSamplers(test::Checker& checker) {
   vertex.end();
   checker.check(analyze(vertex).getSamplerMask() == mask({kFirstVsSamplerSlot + 2U}),
                 "samplers of vertex shaders come after the ones of pixel shaders");
+  checker.check(analyze(vertex).getExplicitLodMask() == mask({kFirstVsSamplerSlot + 2U}),
+                "and so do those with a level of detail from the shader");
+  checker.check(
+    analyze(old).getExplicitLodMask() == 0U && analyze(pixel).getExplicitLodMask() == 0U,
+    "the hardware chooses the level");
+
+  // One sampler for each instruction, and one for two of them
+  constexpr uint32t kGradients = 3U;
+  constexpr uint32t kBoth      = 5U;
+
+  const auto        Read       = [](Bytecode& code, OpCode opCode, uint32t sampler) -> void {
+    code.add(opCode,
+             {makeDst(RegisterType::kTemp, 1U),
+              makeSrc(RegisterType::kTemp, 0U),
+              makeSrc(RegisterType::kSampler, sampler)});
+  };
+
+  Bytecode levels(ShaderType::kPixel, kVersionMajor3, 0U);
+  Read(levels, OpCode::kTexLd, 1U);
+  Read(levels, OpCode::kTexLdl, 2U);
+  levels.add(OpCode::kTexLdd,
+             {makeDst(RegisterType::kTemp, 1U),
+              makeSrc(RegisterType::kTemp, 0U),
+              makeSrc(RegisterType::kSampler, kGradients),
+              makeSrc(RegisterType::kTemp, 0U),
+              makeSrc(RegisterType::kTemp, 0U)});
+  Read(levels, OpCode::kTexLdl, kBoth);
+  Read(levels, OpCode::kTexLd, kBoth);
+  levels.end();
+  checker.check(analyze(levels).getSamplerMask() == mask({1U, 2U, kGradients, kBoth}),
+                "samplers of all instructions");
+  checker.check(analyze(levels).getExplicitLodMask() == mask({2U, kBoth}),
+                "one instruction with its own level is enough");
+}
+
+/// @brief FXAA is found by the name of its constant, in pixel shaders only
+void checkFxaa(test::Checker& checker) {
+  using dxbc_spv::sm3::test::makeConstantTable;
+
+  constexpr uint32t kFloats   = 2U;
+  constexpr uint32t kRegister = 36U;
+
+  const auto        Make      = [](ShaderType type, const char* name) -> Bytecode {
+    Bytecode code(type, kVersionMajor3, 0U);
+    code.addComment(makeConstantTable({
+     {.name = "screenSize", .registerSet = kFloats,        .index = 1U, .count = 1U},
+     {        .name = name, .registerSet = kFloats, .index = kRegister, .count = 1U},
+    }));
+    return code.end();
+  };
+
+  checker.check(analyze(Make(ShaderType::kPixel, "fxaaQualityEdgeThresholdMin")).getFxaaThreshold()
+                  == kRegister,
+                "a pixel shader with FXAA");
+  checker.check(!analyze(Make(ShaderType::kPixel, "fxaaQualitySubpix")).getFxaaThreshold(),
+                "another constant");
+  checker.check(
+    !analyze(Make(ShaderType::kVertex, "fxaaQualityEdgeThresholdMin")).getFxaaThreshold(),
+    "a vertex shader");
 }
 
 void checkRenderTargets(test::Checker& checker) {
@@ -487,6 +546,7 @@ auto run() -> int {
   checkFloatLimit(checker);
   checkSoftwareBooleans(checker);
   checkSamplers(checker);
+  checkFxaa(checker);
   checkRenderTargets(checker);
   checkFlatShading(checker);
   checkInputs(checker);

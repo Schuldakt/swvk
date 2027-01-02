@@ -27,6 +27,7 @@
 #include <d3d9/util.hxx>
 #include <d3d9/vertex_declaration.hxx>
 #include <log/log.hxx>
+#include <swtor-vk/frame_calls.hxx>
 #include <util/bit.hxx>
 #include <util/string.hxx>
 
@@ -336,7 +337,8 @@ auto STDMETHODCALLTYPE D3D9StateBlock::QueryInterface(REFIID riid, void** ppvObj
 }
 
 auto STDMETHODCALLTYPE D3D9StateBlock::Capture() -> HRESULT {
-  const auto Lock = parent()->lockDevice();
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kCaptureStateBlock);
+  const auto Lock  = parent()->lockDevice();
 
   // A state block can't capture state while another is being recorded
   if (parent()->shouldRecord()) [[unlikely]] {
@@ -354,7 +356,8 @@ auto STDMETHODCALLTYPE D3D9StateBlock::Capture() -> HRESULT {
 }
 
 auto STDMETHODCALLTYPE D3D9StateBlock::Apply() -> HRESULT {
-  const auto Lock = parent()->lockDevice();
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kApplyStateBlock);
+  const auto Lock  = parent()->lockDevice();
 
   // A state block can't be applied while another is being recorded
   if (parent()->shouldRecord()) [[unlikely]] {

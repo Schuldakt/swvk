@@ -16,6 +16,7 @@
 #include <mutex>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <com/include.hxx>
@@ -44,9 +45,11 @@
 #include <swtor-vk/context_state.hxx>
 #include <swtor-vk/cs.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/graphics_state.hxx>
 #include <swtor-vk/image.hxx>
 #include <swtor-vk/limits.hxx>
 #include <swtor-vk/pipelayout.hxx>
+#include <swtor-vk/pipeline_database.hxx>
 #include <swtor-vk/sampler.hxx>
 #include <swtor-vk/stats.hxx>
 #include <util/library.hxx>
@@ -513,7 +516,7 @@ void checkAnisotropy(test::Checker& checker) {
 
   /// @brief States of a sampler, and the anisotropy for them
   struct Row {
-      const char*          config     = "";
+      const char*          config     = "d3d9.samplerAnisotropy = 16";
       D3DTEXTUREFILTERTYPE minFilter  = D3DTEXF_LINEAR;
       D3DTEXTUREFILTERTYPE mipFilter  = D3DTEXF_LINEAR;
       DWORD                requested  = 1U;
@@ -523,19 +526,26 @@ void checkAnisotropy(test::Checker& checker) {
       uint32t              anisotropy = 0U;
       D3DRESOURCETYPE      type       = D3DRTYPE_TEXTURE;
       float                lodBias    = 0.0F;
+      bool                 isDlaa     = false;
   };
 
   constexpr auto kAnisotropic  = D3DTEXF_ANISOTROPIC;
   constexpr auto kNone         = "d3d9.samplerAnisotropy = 0";
   constexpr auto kUpstream     = "d3d9.samplerAnisotropy = -1";
   constexpr auto kTwo          = "d3d9.samplerAnisotropy = 2";
-  constexpr auto kBiased       = "d3d9.anisotropyLodBias = -0.25";
+  constexpr auto kBiased       = "d3d9.anisotropyLodBias = -0.25; d3d9.samplerAnisotropy = 16";
   constexpr auto kBiasedLinear = "d3d9.anisotropyLodBias = -0.25; d3d9.samplerAnisotropy = 0";
   constexpr auto kBiasedLimited =
-    "d3d9.anisotropyLodBias = -0.25; d3d9.clampNegativeLodBias = True";
-  constexpr float kExtra = -0.25F;
+    "d3d9.anisotropyLodBias = -0.25; d3d9.clampNegativeLodBias = True; d3d9.samplerAnisotropy = 16";
+  constexpr auto kDlaaOther =
+    "d3d9.dlaaLodBias = -1.0; d3d9.anisotropyLodBias = -0.25; d3d9.samplerAnisotropy = 16";
+  constexpr auto  kDlaaLimit = "d3d9.dlaaLodBias = -5.0; d3d9.samplerAnisotropy = 16";
+  constexpr auto  kDlaaClamp = "d3d9.clampNegativeLodBias = True; d3d9.samplerAnisotropy = 16";
+  constexpr float kExtra     = -0.25F;
+  constexpr float kDlaa      = -0.5F;
+  constexpr float kLowest    = -2.0F;
 
-  constexpr auto  kRows  = dakt::to_array<Row>({
+  constexpr auto  kRows      = dakt::to_array<Row>({
    {.anisotropy = kMost},
    {.minFilter = kAnisotropic, .requested = kFour, .anisotropy = kMost},
    {.minFilter = D3DTEXF_POINT},
@@ -558,6 +568,10 @@ void checkAnisotropy(test::Checker& checker) {
     .lodBias    = kBias},
    {.target = D3DFMT_R32F},
    {.minFilter = kAnisotropic, .requested = kFour, .target = D3DFMT_R32F, .anisotropy = kFour},
+   // Without the option, the application chooses
+   {.config = ""},
+   {.config = "", .minFilter = kAnisotropic, .requested = kFour, .anisotropy = kFour},
+   {.config = "", .minFilter = kAnisotropic, .requested = kMost, .anisotropy = kMost},
    {.config = kNone},
    {.config = kNone, .minFilter = kAnisotropic, .requested = kFour, .anisotropy = kFour},
    {.config = kUpstream},
@@ -603,6 +617,19 @@ void checkAnisotropy(test::Checker& checker) {
     .bias       = kBias,
     .anisotropy = kMost,
     .lodBias    = kExtra},
+   // The bias for DLAA is on top of all others
+   {.anisotropy = kMost, .lodBias = kDlaa, .isDlaa = true},
+   {.config = kBiased, .anisotropy = kMost, .lodBias = kDlaa + kExtra, .isDlaa = true},
+   {.config = kBiasedLinear, .lodBias = kDlaa, .isDlaa = true},
+   {.config = kDlaaOther, .anisotropy = kMost, .lodBias = kExtra},
+   {.config = kDlaaOther, .anisotropy = kMost, .lodBias = -1.0F + kExtra, .isDlaa = true},
+   {.config = kDlaaLimit, .anisotropy = kMost, .lodBias = kLowest, .isDlaa = true},
+   {.config = kDlaaClamp, .anisotropy = kMost, .lodBias = kDlaa, .isDlaa = true},
+   {.bias = -kBias, .anisotropy = kMost, .lodBias = kDlaa - kBias, .isDlaa = true},
+   // Not for the interface, the shadow map, and textures with one level
+   {.bias = kBias, .lodBias = kBias, .isDlaa = true},
+   {.target = D3DFMT_R32F, .isDlaa = true},
+   {.hasMips = false, .isDlaa = true},
   });
 
   const auto      CreateTexture =
@@ -644,8 +671,9 @@ void checkAnisotropy(test::Checker& checker) {
 
   for (const Row& row : kRows) {
     const Setup Drawing(row.config);
-    const auto  Texture = CreateTexture(Drawing, row.type, row.hasMips);
-    const auto  Target  = Drawing.canvas().createTarget(D3DMULTISAMPLE_NONE, row.target);
+    Drawing.access().applyDlaaActivity(row.isDlaa);
+    const auto Texture = CreateTexture(Drawing, row.type, row.hasMips);
+    const auto Target  = Drawing.canvas().createTarget(D3DMULTISAMPLE_NONE, row.target);
 
     Drawing->SetRenderTarget(0U, Target.ptr());
     Drawing.canvas().showTexture(Texture.ptr());
@@ -701,8 +729,93 @@ void checkAnisotropy(test::Checker& checker) {
     }
   }
 
+  // Nothing but DLAA changes, and then the target. The option for anisotropy does not help here.
+  {
+    const Setup    Drawing(kBiasedLinear);
+    const auto     Texture = CreateTexture(Drawing, D3DRTYPE_TEXTURE, true);
+    const auto     Shadow  = Drawing.canvas().createTarget(D3DMULTISAMPLE_NONE, D3DFMT_R32F);
+    SwvkSamplerKey expected;
+    expected.setLodRange(0.0F, 0.0F, kDlaa);
+    Drawing.canvas().showTexture(Texture.ptr());
+    Drawing->SetSamplerState(0U, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    Drawing->SetSamplerState(0U, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+
+    for (uint32t i = 0U; i < 2U; i++) {
+      Drawing.access().applyDlaaActivity(false);
+      Drawing.draw();
+      checker.check(KeyOf(Drawing).properties.lodBias == 0U, "no bias without DLAA");
+      Drawing.access().applyDlaaActivity(true);
+      Drawing.draw();
+      checker.check(KeyOf(Drawing).properties.lodBias == expected.properties.lodBias,
+                    "the bias comes with DLAA");
+      Drawing->SetRenderTarget(0U, Shadow.ptr());
+      Drawing.draw();
+      checker.check(KeyOf(Drawing).properties.lodBias == 0U, "not next to the shadow map");
+      Drawing->SetRenderTarget(0U, Drawing.target());
+      Drawing.draw();
+      checker.check(KeyOf(Drawing).properties.lodBias == expected.properties.lodBias, "again");
+
+      Drawing.access().applyDlaaActivity(true);
+      checker.check(Drawing.access().textures().samplerStateDirty
+                      == (Drawing.access().textures().samplerStateDirty & ~1U),
+                    "nothing is bound again without a change");
+    }
+  }
+
+  // Nothing but the pixel shader changes. The bias of the application stays in any case.
+  {
+    const Setup Drawing(kBiasedLinear);
+    const auto  Plane    = CreateTexture(Drawing, D3DRTYPE_TEXTURE, true);
+    const auto  Other    = CreateTexture(Drawing, D3DRTYPE_TEXTURE, true);
+    const auto  Implicit = Drawing.canvas().createPixelShader(test::draw::makeTextureShader());
+    const auto  Explicit = Drawing.canvas().createPixelShader(test::draw::makeTextureShader(true));
+    const auto  Plain    = Drawing.canvas().createPixelShader(test::draw::makeConstantShader());
+    const D3D9TextureSlotTracking& tracking = Drawing.access().textures();
+    Drawing.canvas().showTexture(Plane.ptr());
+    Drawing->SetSamplerState(0U, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    Drawing->SetSamplerState(0U, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+    Drawing->SetSamplerState(0U, D3DSAMP_MIPMAPLODBIAS, fromFloat(kMiddle));
+
+    const auto Check =
+      [&](IDirect3DPixelShader9* shader, float bias, dakt::string_view what) -> void {
+      Drawing->SetPixelShader(shader);
+      Drawing.draw();
+      SwvkSamplerKey expected;
+      expected.setLodRange(0.0F, 0.0F, bias);
+      checker.check(KeyOf(Drawing).properties.lodBias == expected.properties.lodBias, what);
+      checker.check((tracking.samplerStateDirty & 1U) == 0U, what);
+    };
+
+    Drawing.access().applyDlaaActivity(false);
+    Check(Implicit.ptr(), kMiddle, "without DLAA");
+    Check(Explicit.ptr(), kMiddle, "and without DLAA");
+    checker.check(tracking.explicitLod == 0U, "nothing is tracked without DLAA");
+
+    for (uint32t i = 0U; i < 2U; i++) {
+      Drawing.access().applyDlaaActivity(true);
+      Check(Explicit.ptr(), kMiddle, "no bias for DLAA with a level from the shader");
+      Check(Implicit.ptr(), kMiddle + kDlaa, "but with one from the hardware");
+      Check(Explicit.ptr(), kMiddle, "and none again");
+
+      // A shader that does not read the texture changes nothing, and neither does another texture
+      const uint32t Tracked = tracking.explicitLod;
+      Drawing->SetPixelShader(Plain.ptr());
+      Drawing.draw();
+      checker.check(tracking.explicitLod == Tracked, "a slot that is not read stays as it is");
+      Drawing->SetPixelShader(Explicit.ptr());
+      Drawing->SetTexture(0U, Other.ptr());
+      checker.check((tracking.samplerStateDirty & 1U) == 0U, "no sampler is bound twice");
+      Check(Explicit.ptr(), kMiddle, "the same with another texture");
+      Drawing->SetTexture(0U, Plane.ptr());
+
+      Drawing.access().applyDlaaActivity(false);
+      Check(Explicit.ptr(), kMiddle, "DLAA is off again");
+      Check(Implicit.ptr(), kMiddle, "for all shaders");
+    }
+  }
+
   // Nothing but the target changes
-  const Setup Drawing;
+  const Setup Drawing("d3d9.samplerAnisotropy = 16");
   const auto  Texture =
     Drawing.canvas().createTexture(0U, D3DPOOL_DEFAULT, D3DFMT_A8R8G8B8, kSize, 0U);
   const auto Shadow = Drawing.canvas().createTarget(D3DMULTISAMPLE_NONE, D3DFMT_R32F);
@@ -717,6 +830,80 @@ void checkAnisotropy(test::Checker& checker) {
     Drawing->SetRenderTarget(0U, Shadow.ptr());
     Drawing.draw();
     checker.check(AnisotropyOf(Drawing) == 0U, "the target next to the shadow map");
+  }
+}
+
+/// @brief A pipeline that was drawn with multisampling becomes the one that the same draw has if
+///        its targets really have one sample
+void checkSingleSampled(test::Checker& checker) {
+  constexpr DWORD kTwoSamples = 0b101U;
+  // Works without the runtime
+  constexpr auto kSingle      = "d3d9.dlaa = True; d3d9.dlaaEvaluate = False";
+
+  /// @brief Render states that differ from the default ones
+  struct Row {
+      dakt::array<dakt::pair<D3DRENDERSTATETYPE, DWORD>, 4> states;
+      /// Whether the state with one sample can be known
+      bool isKnown = true;
+  };
+
+  constexpr dakt::pair<D3DRENDERSTATETYPE, DWORD> kNothing = {D3DRS_ZENABLE, D3DZB_TRUE};
+
+  constexpr auto                                  kRows    = dakt::to_array<Row>({
+   {.states = {{kNothing, kNothing, kNothing, kNothing}}},
+   {.states =
+      {{{D3DRS_ALPHATESTENABLE, TRUE}, {D3DRS_ALPHAFUNC, D3DCMP_GREATER}, kNothing, kNothing}}},
+   {.states =
+      {{{D3DRS_ALPHABLENDENABLE, TRUE}, {D3DRS_SRCBLEND, D3DBLEND_SRCALPHA}, kNothing, kNothing}}},
+   {.states = {{{D3DRS_COLORWRITEENABLE, 0U}, kNothing, kNothing, kNothing}}},
+   {.states = {{{D3DRS_MULTISAMPLEMASK, kTwoSamples}, kNothing, kNothing, kNothing}}},
+   {.states = {{{D3DRS_MULTISAMPLEANTIALIAS, FALSE}, kNothing, kNothing, kNothing}}},
+   // Nvidia and AMD ask for alpha to coverage in different ways
+   {.states  = {{{D3DRS_ALPHATESTENABLE, TRUE},
+                 {D3DRS_ALPHAFUNC, D3DCMP_GREATER},
+                 {D3DRS_ADAPTIVETESS_Y, MAKEFOURCC('A', 'T', 'O', 'C')},
+                 {D3DRS_POINTSIZE, MAKEFOURCC('A', '2', 'M', '1')}}},
+    .isKnown = false},
+  });
+
+  const auto StateOf = [](const char*         config,
+                          D3DMULTISAMPLE_TYPE samples,
+                          const Row&          row) -> SwvkGraphicsPipelineStateInfo {
+    const Setup Drawing(config);
+    const auto  Target = Drawing.canvas().createTarget(samples);
+    const auto  Depth  = Drawing.canvas().createDepth(kSize, samples);
+    Drawing->SetRenderTarget(0U, Target.ptr());
+    Drawing->SetDepthStencilSurface(Depth.ptr());
+
+    for (const auto& [State, Value] : row.states) {
+      Drawing->SetRenderState(State, Value);
+    }
+
+    Drawing.draw();
+
+    SwvkGraphicsPipelineStateInfo result;
+    Drawing.inspect([&result](SwvkContext& /*context*/, const SwvkContextState& state) -> void {
+      result = state.gp.state;
+    });
+    return result;
+  };
+
+  for (const Row& row : kRows) {
+    const auto Multisampled = StateOf("", D3DMULTISAMPLE_4_SAMPLES, row);
+    const auto Single       = StateOf(kSingle, D3DMULTISAMPLE_4_SAMPLES, row);
+    const auto Converted    = toSingleSampled(Multisampled);
+
+    checker.check(Multisampled.ms.sampleCount()
+                    == VK_SAMPLE_COUNT_4_BIT
+                    && Single.ms.sampleCount()
+                    == VK_SAMPLE_COUNT_1_BIT,
+                  "samples of the targets");
+    checker.check(Converted.has_value() == row.isKnown, "whether it can be converted");
+    checker.check(!Converted || Converted->eq(Single), "the state of the same draw");
+    checker.check(StateOf("", D3DMULTISAMPLE_NONE, row).eq(Single), "as without multisampling");
+
+    const auto Unchanged = toSingleSampled(Single);
+    checker.check(Unchanged && Unchanged->eq(Single), "one sample stays");
   }
 }
 
@@ -865,6 +1052,7 @@ auto run() -> int {
   checkFlags(checker);
   checkTextures(checker);
   checkAnisotropy(checker);
+  checkSingleSampled(checker);
   checkFeedbackLoop(checker);
   checkReadOnlyDepth(checker);
   checkMissingMemory(checker);

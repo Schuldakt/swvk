@@ -126,8 +126,34 @@ auto readUseFp16(const Config& config, bool mulz) -> bool {
   return Value == Tristate::kAuto ? !mulz : Value == Tristate::kTrue;
 }
 
-/// The largest value that Direct3D 9 and Vulkan have
-constexpr int32t kDefaultAnisotropy = 16;
+auto readDlaaDebug(const Config& config) -> D3D9DlaaDebug {
+  const dakt::string Value = str::toLower(config.getOption<dakt::string>("d3d9.dlaaDebug"));
+
+  if (Value == "depth") {
+    return D3D9DlaaDebug::kDepth;
+  }
+
+  if (Value == "camera") {
+    return D3D9DlaaDebug::kCamera;
+  }
+
+  if (Value == "motion") {
+    return D3D9DlaaDebug::kMotion;
+  }
+
+  return Value == "state" ? D3D9DlaaDebug::kState : D3D9DlaaDebug::kNone;
+}
+
+auto readDlaaJitterPhases(const Config& config) -> uint32t {
+  constexpr int32t kDefault = 16;
+  constexpr int32t kMaximum = 1'024;
+
+  return static_cast<uint32t>(
+    dakt::clamp(config.getOption<int32t>("d3d9.dlaaJitterPhases", kDefault), 0, kMaximum));
+}
+
+/// Halfway between what NVIDIA recommends and none
+constexpr float kDefaultDlaaLodBias = -0.5F;
 
 } // namespace
 
@@ -141,10 +167,11 @@ D3D9Options::D3D9Options(const SwvkAdapter* adapter, const Config& config)
     , maxFrameRate(config.getOption<int32t>("swvk.maxFrameRate",
                                             config.getOption<int32t>("d3d9.maxFrameRate", 0)))
     , shaderModel(readShaderModel(config))
-    , samplerAnisotropy(config.getOption<int32t>("d3d9.samplerAnisotropy", kDefaultAnisotropy))
+    , samplerAnisotropy(config.getOption<int32t>("d3d9.samplerAnisotropy", 0))
     , samplerLodBias(readLodBias(config, "d3d9.samplerLodBias", 0.0F))
     , anisotropyLodBias(
         readLodBias(config, "d3d9.anisotropyLodBias", getAnisotropyLodBias(adapter)))
+    , dlaaLodBias(readLodBias(config, "d3d9.dlaaLodBias", kDefaultDlaaLodBias))
     , maxAvailableMemory(readMaxAvailableMemory(config))
     , forceRefreshRate(static_cast<uint32t>(config.getOption<int32t>("d3d9.forceRefreshRate", 0)))
     , deviceLocalConstantBuffers(
@@ -182,7 +209,11 @@ D3D9Options::D3D9Options(const SwvkAdapter* adapter, const Config& config)
     , deviceLossOnFocusLoss(config.getOption<bool>("d3d9.deviceLossOnFocusLoss", false))
     , countLosableResources(config.getOption<bool>("d3d9.countLosableResources", true))
     , reproducibleCommandStream(config.getOption<bool>("d3d9.reproducibleCommandStream", false))
-    , extraFrontbuffer(config.getOption<bool>("d3d9.extraFrontbuffer", false)) {
+    , extraFrontbuffer(config.getOption<bool>("d3d9.extraFrontbuffer", false))
+    , dlaa(config.getOption<Tristate>("d3d9.dlaa", Tristate::kAuto))
+    , dlaaEvaluate(config.getOption<bool>("d3d9.dlaaEvaluate", true))
+    , dlaaDebug(readDlaaDebug(config))
+    , dlaaJitterPhases(readDlaaJitterPhases(config)) {
 }
 
 DAKTLIB_END_NAMESPACE_SWVK

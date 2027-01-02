@@ -93,6 +93,11 @@ struct UpdatePointMode {
     friend auto       memberOf(UpdatePointMode tag) noexcept -> Type;
 };
 
+struct ApplyDlaaActivity {
+    using Type = void (D3D9DeviceEx::*)(bool);
+    friend auto       memberOf(ApplyDlaaActivity tag) noexcept -> Type;
+};
+
 /// @brief A command of the test
 using Command = dakt::function<void(SwvkContext*)>;
 
@@ -113,6 +118,7 @@ template struct Expose<UpdateConstants, &D3D9DeviceEx::updateShaderConstants>;
 template struct Expose<UpdateClipPlanes, &D3D9DeviceEx::updateClipPlanes>;
 template struct Expose<UpdateFog, &D3D9DeviceEx::updateFog>;
 template struct Expose<UpdatePointMode, &D3D9DeviceEx::updatePointMode>;
+template struct Expose<ApplyDlaaActivity, &D3D9DeviceEx::applyDlaaActivity>;
 
 template struct Expose<EmitCommand, &D3D9DeviceEx::emitCs<true, Command>>;
 
@@ -174,6 +180,11 @@ class Access {
 
     void updatePointMode(bool pointList) const {
       (m_device->*memberOf(UpdatePointMode{}))(pointList);
+    }
+
+    /// @brief Does what a reset does if DLAA works from then on, or no longer does
+    void applyDlaaActivity(bool isActive) const {
+      (m_device->*memberOf(ApplyDlaaActivity{}))(isActive);
     }
 
     /// @brief Records a command behind everything that the device has recorded

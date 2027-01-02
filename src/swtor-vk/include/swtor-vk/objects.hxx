@@ -17,6 +17,7 @@
 #include <swtor-vk/meta_clear.hxx>
 #include <swtor-vk/meta_copy.hxx>
 #include <swtor-vk/meta_mipgen.hxx>
+#include <swtor-vk/meta_motion.hxx>
 #include <swtor-vk/meta_resolve.hxx>
 #include <swtor-vk/pipemanager.hxx>
 #include <swtor-vk/sampler.hxx>
@@ -102,6 +103,11 @@ class SwvkObjects {
       return m_meta_resolve.get(m_device);
     }
 
+    /// @returns The pipeline for motion vectors, created on first use
+    [[nodiscard]] auto metaMotion() -> SwvkMetaMotionObjects& {
+      return m_meta_motion.get(m_device);
+    }
+
   private:
     // The allocator is aligned to a cache line, so it comes first: anywhere else it would be
     // preceded by padding. Upstream creates the descriptor properties before it; its
@@ -127,6 +133,7 @@ class SwvkObjects {
     Lazy<SwvkMetaClearObjects>   m_meta_clear;
     Lazy<SwvkMetaCopyObjects>    m_meta_copy;
     Lazy<SwvkMetaResolveObjects> m_meta_resolve;
+    Lazy<SwvkMetaMotionObjects>  m_meta_motion;
 };
 
 DAKTLIB_END_NAMESPACE_SWVK

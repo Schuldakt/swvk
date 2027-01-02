@@ -121,6 +121,8 @@ struct SamplerTexture {
     bool isDepth          = false;
     /// Least anisotropy of a linear filter with mip maps, whatever the application asks for
     uint32t minAnisotropy = 0U;
+    /// Bias for DLAA
+    float dlaaLodBias     = 0.0F;
     /// Only if the border color is used, which some devices swizzle like the view
     Rc<SwvkImageView> view;
 };
@@ -182,6 +184,11 @@ auto              makeSamplerKey(const D3D9SamplerInfo& state,
     // limit above
     if (anisotropy >= kLeastBiasedAnisotropy) {
       lodBias += options.anisotropyLodBias;
+    }
+
+    // Not for the interface, as above: it is drawn after DLAA
+    if (state.mipLodBias >= 0.0F) {
+      lodBias += texture.dlaaLodBias;
     }
 
     key.setLodRange(static_cast<float>(state.maxMipLevel), kMaxLod, lodBias);
@@ -431,6 +438,12 @@ void D3D9DeviceEx::bindViewportAndScissor() {
    .minDepth = dakt::clamp(viewport.MinZ, 0.0F, 1.0F),
    .maxDepth = dakt::clamp(dakt::max(viewport.MaxZ, fMinMaxZ), 0.0F, 1.0F),
   };
+
+  // The jitter of the scene. The lower edge moves down with the picture, so y has the same sign.
+  if (m_dlaa != nullptr) [[unlikely]] {
+    state.viewport.x += m_dlaa->viewportOffset.x;
+    state.viewport.y += m_dlaa->viewportOffset.y;
+  }
 
   // Vulkan does not provide an easy way to disable the scissor test, so we'll have to set scissor
   // rects that are at least as large as the framebuffer.
@@ -806,8 +819,14 @@ void D3D9DeviceEx::bindSampler(uint32t sampler) {
   const D3D9CommonTexture* pTexture = m_bound_textures[sampler];
 
   SamplerTexture           texture;
-  texture.isDepth       = (m_texture_slot_tracking.depth & (1U << sampler)) != 0U;
-  texture.minAnisotropy = m_is_data_target ? 0U : getMinAnisotropy();
+  texture.isDepth         = (m_texture_slot_tracking.depth & (1U << sampler)) != 0U;
+  texture.minAnisotropy   = m_is_data_target ? 0U : getMinAnisotropy();
+
+  // Vulkan adds the bias of a sampler to a level that the shader chooses, too. In the game, that is
+  // the blur of a reflection, from the gloss of the surface, and level 1 of the palette maps. Both
+  // are meant as they are, and not as the level that fits the size of a pixel.
+  const bool bExplicitLod = (m_texture_slot_tracking.explicitLod & (1U << sampler)) != 0U;
+  texture.dlaaLodBias     = m_is_data_target || bExplicitLod ? 0.0F : m_dlaa_lod_bias;
 
   if (pTexture != nullptr) {
     texture.isCube      = pTexture->isCube();
@@ -833,6 +852,25 @@ void D3D9DeviceEx::bindSampler(uint32t sampler) {
     const uint64t LiveCount = m_device->getSamplerStats().liveCount;
     m_last_sampler_stats.store(LiveCount | (cBindId << kSamplerCountBits));
   });
+}
+
+void D3D9DeviceEx::applyDlaaActivity(bool isActive) {
+  const float fBias = isActive ? m_options.dlaaLodBias : 0.0F;
+
+  // An extended device keeps its states in a reset
+  if (dakt::exchange(m_dlaa_lod_bias, fBias) != fBias) {
+    m_texture_slot_tracking.samplerStateDirty = (1U << kD3D9SamplerCount) - 1U;
+  }
+
+  m_device->setSingleSampled(isActive);
+}
+
+void D3D9DeviceEx::trackExplicitLod(uint32t explicitLodMask, uint32t usedTextures) noexcept {
+  // What a shader does not read may stay as it is
+  const uint32t Changed = (m_texture_slot_tracking.explicitLod ^ explicitLodMask) & usedTextures;
+
+  m_texture_slot_tracking.explicitLod       ^= Changed;
+  m_texture_slot_tracking.samplerStateDirty |= Changed;
 }
 
 void D3D9DeviceEx::undirtySamplers(uint32t mask) {

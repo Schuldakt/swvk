@@ -326,7 +326,10 @@ class SwvkImage final : public SwvkPagedResource {
     ///
     /// Internal use only.
     /// @returns Image handle
-    [[nodiscard]] auto handle() const noexcept -> VkImage { return m_image_info.image; }
+    [[nodiscard]] auto handle() const noexcept -> VkImage {
+      m_storage->bindImage();
+      return m_image_info.image;
+    }
 
     /// @brief Image properties
     ///
@@ -646,7 +649,15 @@ class SwvkImage final : public SwvkPagedResource {
 
     dakt::string                                                           m_debug_name;
 
-    void                                                                   updateDebugName();
+    /// @brief Creates backing storage
+    /// @param usageInfo Usage flags to add
+    /// @param mode Allocation constraints
+    /// @param canDeferBind Whether the first use of the storage may bind the image to its memory
+    [[nodiscard]] auto createStorage(const SwvkImageUsageInfo& usageInfo,
+                                     SwvkAllocationModes       mode,
+                                     bool canDeferBind) -> Rc<SwvkResourceAllocation>;
+
+    void               updateDebugName();
 
     [[nodiscard]] auto createDebugName(const char* name) const -> dakt::string;
 

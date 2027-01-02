@@ -83,6 +83,12 @@ class D3D9SwapChainEx final
     auto operator=(const D3D9SwapChainEx&) -> D3D9SwapChainEx& = delete;
     auto operator=(D3D9SwapChainEx&&) -> D3D9SwapChainEx&      = delete;
 
+    /// @returns Size of the back buffers that parameters give, also if the application left it open
+    /// @param parameters Presentation parameters with a window
+    /// @param adapter The adapter whose monitor is used in full screen mode
+    [[nodiscard]] static auto getBackBufferExtent(const D3DPRESENT_PARAMETERS& parameters,
+                                                  const D3D9Adapter& adapter) -> VkExtent2D;
+
     // The interface
 
     auto STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) -> HRESULT override;

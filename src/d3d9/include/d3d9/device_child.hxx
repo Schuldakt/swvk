@@ -13,6 +13,8 @@
 #include <com/object.hxx>
 #include <com/pointer.hxx>
 #include <d3d9/include.hxx>
+#include <swtor-vk/frame_calls.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
@@ -23,6 +25,10 @@ class D3D9DeviceEx;
 /// The device includes the headers of everything it creates, so its children only know its name
 /// and cannot convert the pointer themselves. Defined with the device.
 [[nodiscard]] auto getDeviceInterface(D3D9DeviceEx* device) noexcept -> IDirect3DDevice9Ex*;
+
+/// @returns What records the calls to a device and its objects, or null. Defined with the device.
+[[nodiscard]] auto getFrameDiagnostics(const D3D9DeviceEx* device) noexcept
+  -> SwvkFrameDiagnostics*;
 
 /// @brief Object that belongs to a device
 ///
@@ -59,7 +65,13 @@ template <typename Base> class D3D9DeviceChild : public ComObjectClamp<Base> {
       if (refCount == 1U) [[unlikely]] {
         // This may destroy the object
         IDirect3DDevice9Ex* pDevice = device();
-        this->releasePrivate();
+
+        {
+          const SwvkFrameCallTimer Timer(getFrameDiagnostics(m_parent),
+                                         SwvkFrameCall::kDestroyObject);
+          this->releasePrivate();
+        }
+
         pDevice->Release();
       }
 

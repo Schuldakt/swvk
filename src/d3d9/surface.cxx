@@ -21,6 +21,7 @@
 #include <d3d9/surface.hxx>
 #include <d3d9/texture_object.hxx>
 #include <log/log.hxx>
+#include <swtor-vk/frame_calls.hxx>
 #include <util/gdi.hxx>
 #include <util/string.hxx>
 #include <vulkan/loader.hxx>
@@ -209,6 +210,8 @@ auto STDMETHODCALLTYPE D3D9Surface::UnlockRect() -> HRESULT {
 }
 
 auto STDMETHODCALLTYPE D3D9Surface::GetDC(HDC* phDC) -> HRESULT {
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kGetSurfaceDc);
+
   if (phDC == nullptr) [[unlikely]] {
     return D3DERR_INVALIDCALL;
   }
@@ -245,6 +248,8 @@ auto STDMETHODCALLTYPE D3D9Surface::GetDC(HDC* phDC) -> HRESULT {
 }
 
 auto STDMETHODCALLTYPE D3D9Surface::ReleaseDC(HDC hdc) -> HRESULT {
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kReleaseSurfaceDc);
+
   if (m_memory_dc.dc == nullptr || m_memory_dc.dc != hdc) [[unlikely]] {
     return D3DERR_INVALIDCALL;
   }

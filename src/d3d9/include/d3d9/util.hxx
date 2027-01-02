@@ -25,8 +25,10 @@ DAKTLIB_BEGIN_NAMESPACE_SWVK
 
 /// @brief The samplers and render targets a shader uses
 struct D3D9ShaderMasks {
-    uint32t samplerMask = 0U;
-    uint32t rtMask      = 0U;
+    uint32t samplerMask     = 0U;
+    uint32t rtMask          = 0U;
+    /// Samplers that are read with a level of detail from the shader
+    uint32t explicitLodMask = 0U;
 };
 
 struct D3D9BlendState {

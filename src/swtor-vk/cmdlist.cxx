@@ -974,6 +974,16 @@ void SwvkCommandList::rebindDescriptorBuffers() {
   }
 }
 
+void SwvkCommandList::restoreDescriptorBindings() {
+  // Descriptor sets are bound by the context, which considers all of them dirty
+  if (m_device->canUseDescriptorHeap()) {
+    bindSamplerHeap(getCmdBuffer());
+    bindResourceHeap(getCmdBuffer());
+  } else if (m_device->canUseDescriptorBuffer()) {
+    bindDescriptorBuffers(getCmdBuffer());
+  }
+}
+
 void SwvkCommandList::bindSamplerHeap(VkCommandBuffer cmdBuffer) {
   if (cmdBuffer == VK_NULL_HANDLE) {
     return;

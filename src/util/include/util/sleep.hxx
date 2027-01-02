@@ -19,6 +19,29 @@
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
+/// @brief Makes timed waits of the whole process more precise for as long as it lives
+///
+/// Windows rounds them up to the next tick of its clock, by default 15.6 ms apart. Costs power,
+/// since the processor wakes up for each tick.
+class FineTimer {
+
+  public:
+    /// @param period Distance of the ticks in milliseconds, 0 to leave it alone
+    explicit FineTimer(uint32t period) noexcept;
+    ~FineTimer();
+
+    FineTimer(const FineTimer&)                    = delete;
+    FineTimer(FineTimer&&)                         = delete;
+    auto operator=(const FineTimer&) -> FineTimer& = delete;
+    auto operator=(FineTimer&&) -> FineTimer&      = delete;
+
+    /// @returns Whether Windows has accepted it
+    [[nodiscard]] auto isActive() const noexcept -> bool { return m_period != 0U; }
+
+  private:
+    uint32t m_period = 0U;
+};
+
 /// @brief Utility class for accurate sleeping
 ///
 /// System sleeps are coarse and inconsistent, so this sleeps for most of the requested time and

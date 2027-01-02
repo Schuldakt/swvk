@@ -21,6 +21,7 @@
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/context.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_calls.hxx>
 #include <swtor-vk/gpu_event.hxx>
 #include <swtor-vk/gpu_query.hxx>
 #include <util/bit.hxx>
@@ -112,6 +113,8 @@ auto STDMETHODCALLTYPE D3D9Query::GetDataSize() -> DWORD {
 }
 
 auto STDMETHODCALLTYPE D3D9Query::Issue(DWORD dwIssueFlags) -> HRESULT {
+  const auto Timer = parent()->timeCall(SwvkFrameCall::kIssueQuery);
+
   // Note: No need to submit to CS if we don't do anything!
   if (dwIssueFlags == D3DISSUE_BEGIN) {
     if (isBeginnable()) {
@@ -143,6 +146,7 @@ auto STDMETHODCALLTYPE D3D9Query::Issue(DWORD dwIssueFlags) -> HRESULT {
 
 auto STDMETHODCALLTYPE D3D9Query::GetData(void* pData, DWORD dwSize, DWORD dwGetDataFlags)
   -> HRESULT {
+  const auto Timer  = parent()->timeCall(SwvkFrameCall::kGetQueryData);
   const auto Lock   = parent()->lockDevice();
 
   const bool bFlush = (dwGetDataFlags & D3DGETDATA_FLUSH) != 0U;

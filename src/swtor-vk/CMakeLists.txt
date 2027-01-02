@@ -5,11 +5,11 @@ target_sources(
   PRIVATE
   FILE_SET swvk_core_sources
     TYPE SOURCES
-    FILES access.cxx adapter.cxx allocator.cxx barrier.cxx buffer.cxx cmdlist.cxx compute.cxx constant_state.cxx context.cxx context_blit.cxx context_clear.cxx context_copy_buffer.cxx context_copy_image.cxx context_draw.cxx context_pipeline.cxx context_renderpass.cxx context_resolve.cxx context_resources.cxx context_storage.cxx cs.cxx descriptor_heap.cxx descriptor_info.cxx descriptor_pool.cxx descriptor_worker.cxx device.cxx
+    FILES access.cxx adapter.cxx allocator.cxx barrier.cxx buffer.cxx cmdlist.cxx compute.cxx constant_state.cxx context.cxx context_blit.cxx context_clear.cxx context_copy_buffer.cxx context_copy_image.cxx context_draw.cxx context_motion.cxx context_pipeline.cxx context_renderpass.cxx context_resolve.cxx context_resources.cxx context_storage.cxx cs.cxx descriptor_heap.cxx descriptor_info.cxx descriptor_pool.cxx descriptor_worker.cxx device.cxx
           device_filter.cxx device_info.cxx
           driver_cache.cxx
           fence.cxx
-          format.cxx frame_log.cxx framebuffer.cxx gpu_event.cxx gpu_query.cxx graphics.cxx hang.cxx image.cxx implicit_resolve.cxx instance.cxx library_queue.cxx memory.cxx memory_report.cxx options.cxx pipelayout.cxx pipeline_database.cxx pipemanager.cxx presenter.cxx queue.cxx sampler.cxx shader.cxx shader_io.cxx shader_key.cxx shader_spirv.cxx signal.cxx staging.cxx unbound.cxx util.cxx
+          format.cxx frame_diagnostics.cxx frame_log.cxx framebuffer.cxx gpu_event.cxx gpu_query.cxx graphics.cxx hang.cxx image.cxx implicit_resolve.cxx instance.cxx library_queue.cxx memory.cxx memory_report.cxx motion_vectors.cxx ngx.cxx ngx_library.cxx options.cxx pipelayout.cxx pipeline_database.cxx pipemanager.cxx presenter.cxx queue.cxx sampler.cxx shader.cxx shader_io.cxx shader_key.cxx shader_spirv.cxx signal.cxx staging.cxx stall_sampler.cxx unbound.cxx util.cxx
           swapchain_blitter.cxx
           hud/hud.cxx hud/hud_font.cxx hud/hud_frame_time.cxx hud/hud_item.cxx hud/hud_memory_details.cxx hud/hud_renderer.cxx
   # Only for the sources in this directory
@@ -51,6 +51,8 @@ target_sources(
       include/swtor-vk/driver_cache.hxx
       include/swtor-vk/fence.hxx
       include/swtor-vk/format.hxx
+      include/swtor-vk/frame_calls.hxx
+      include/swtor-vk/frame_diagnostics.hxx
       include/swtor-vk/frame_log.hxx
       include/swtor-vk/framebuffer.hxx
       include/swtor-vk/gpu_event.hxx
@@ -66,6 +68,11 @@ target_sources(
             include/swtor-vk/limits.hxx
       include/swtor-vk/memory.hxx
       include/swtor-vk/memory_report.hxx
+      include/swtor-vk/motion_vectors.hxx
+      include/swtor-vk/ngx.hxx
+      include/swtor-vk/ngx_api.hxx
+      include/swtor-vk/ngx_library.hxx
+      include/swtor-vk/object_motion.hxx
       include/swtor-vk/objects.hxx
             include/swtor-vk/options.hxx
       include/swtor-vk/paged_resource.hxx
@@ -84,6 +91,7 @@ target_sources(
       include/swtor-vk/shader_spirv.hxx
       include/swtor-vk/signal.hxx
       include/swtor-vk/staging.hxx
+      include/swtor-vk/stall_sampler.hxx
       include/swtor-vk/stats.hxx
       include/swtor-vk/swapchain_blitter.hxx
       include/swtor-vk/unbound.hxx
@@ -95,12 +103,21 @@ target_sources(
   PRIVATE
   FILE_SET swvk_core_builtin_sources
     TYPE SOURCES
-    FILES meta_blit.cxx meta_clear.cxx meta_copy.cxx meta_mipgen.cxx meta_resolve.cxx pipeline_store.cxx shader_builtin.cxx shader_cache.cxx shader_ir.cxx
+    FILES meta_blit.cxx meta_clear.cxx meta_copy.cxx meta_mipgen.cxx meta_motion.cxx meta_resolve.cxx pipeline_store.cxx shader_builtin.cxx shader_cache.cxx shader_ir.cxx
   PUBLIC
   FILE_SET swvk_core_builtin_headers
     TYPE HEADERS
     BASE_DIRS include
-    FILES include/swtor-vk/meta_blit.hxx include/swtor-vk/meta_clear.hxx include/swtor-vk/meta_copy.hxx include/swtor-vk/meta_mipgen.hxx include/swtor-vk/meta_resolve.hxx include/swtor-vk/shader_builtin.hxx include/swtor-vk/shader_cache.hxx include/swtor-vk/shader_ir.hxx)
+    FILES include/swtor-vk/meta_blit.hxx include/swtor-vk/meta_clear.hxx include/swtor-vk/meta_copy.hxx include/swtor-vk/meta_mipgen.hxx include/swtor-vk/meta_motion.hxx include/swtor-vk/meta_resolve.hxx include/swtor-vk/shader_builtin.hxx include/swtor-vk/shader_cache.hxx include/swtor-vk/shader_ir.hxx)
+
+# DLAA. The first file is the only one that knows NVIDIA's SDK, the other one stands in for it.
+if(SWVK_HAVE_NGX)
+  target_sources(Swtor-Vk PRIVATE FILE_SET swvk_core_ngx_sources TYPE SOURCES FILES ngx_api.cxx)
+  target_link_libraries(Swtor-Vk PRIVATE swvk-ngx)
+else()
+  target_sources(Swtor-Vk PRIVATE FILE_SET swvk_core_ngx_sources TYPE SOURCES
+                                                                 FILES ngx_api_none.cxx)
+endif()
 
 add_subdirectory(shaders)
 

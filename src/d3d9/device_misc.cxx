@@ -24,6 +24,7 @@
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/instance.hxx>
+#include <swtor-vk/ngx_api.hxx>
 #include <util/flush.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
@@ -47,13 +48,19 @@ void warnOnce(dakt::atomic<bool>& shown, const char* message) {
 
 } // namespace
 
-D3D9DeviceEx::D3D9DeviceEx(IDirect3D9Ex&  parent,
-                           D3D9Adapter&   adapter,
-                           D3DDEVTYPE     deviceType,
-                           HWND           focusWindow,
-                           DWORD          behaviorFlags,
-                           Rc<SwvkDevice> device)
-    : D3D9DeviceEx(adapter, deviceType, focusWindow, behaviorFlags, dakt::move(device)) {
+D3D9DeviceEx::D3D9DeviceEx(IDirect3D9Ex&                parent,
+                           D3D9Adapter&                 adapter,
+                           D3DDEVTYPE                   deviceType,
+                           HWND                         focusWindow,
+                           DWORD                        behaviorFlags,
+                           Rc<SwvkDevice>               device,
+                           dakt::unique_ptr<SwvkNgxApi> ngxApi)
+    : D3D9DeviceEx(adapter,
+                   deviceType,
+                   focusWindow,
+                   behaviorFlags,
+                   dakt::move(device),
+                   dakt::move(ngxApi)) {
   m_parent = &parent;
 
   if ((behaviorFlags & D3DCREATE_FPU_PRESERVE) == 0U) {

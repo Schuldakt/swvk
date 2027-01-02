@@ -2,6 +2,11 @@ name: Release
 
 # Pushing a tag such as v1.0.0 builds d3d9.dll in Release mode, tests it and publishes it as a
 # GitHub release. The tag has to match the version in CMakeLists.txt.
+#
+# From 2.0 on the DLL is linked with NVIDIA's DLSS SDK, the submodule NVIDIADLSS. Three things follow:
+#   - No file of the SDK is published, above all not nvngx_dlss.dll. The user supplies that one.
+#   - No symbols are published: a PDB would describe NVIDIA's code too.
+#   - The release notes carry NVIDIA's notice.
 
 on:
   push:
@@ -20,6 +25,7 @@ jobs:
     runs-on: windows-latest
 
     steps:
+      # The submodules include NVIDIADLSS, which the build needs for DLAA
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -44,11 +50,18 @@ jobs:
           pipx install cmake
           pipx install ninja
 
+      # Without debug information, so no PDB is written
       - name: Configure
-        run: >
-          cmake --preset dev -DCMAKE_BUILD_TYPE=Release
-          "-DCMAKE_C_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview"
-          "-DCMAKE_CXX_FLAGS_RELEASE=-O3 -DNDEBUG -g -gcodeview"
+        run: cmake --preset dev -DCMAKE_BUILD_TYPE=Release -DSWVK_ENABLE_LTO=ON
+
+      # Without the SDK the configure step succeeds and leaves DLAA out. Such a DLL must not be
+      # published as 2.x.
+      - name: Check that DLAA is built in
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Path build/build.ninja -SimpleMatch "/x64/nvsdk_ngx_s.lib" -Quiet)) {
+            throw "The build does not link the DLSS SDK. Is the submodule NVIDIADLSS checked out?"
+          }
 
       - name: Build
         run: cmake --build --preset dev
@@ -64,13 +77,29 @@ jobs:
           New-Item -ItemType Directory -Path "package/$name" | Out-Null
           Copy-Item build/src/d3d9/d3d9.dll, LICENSE, README.md -Destination "package/$name"
           Compress-Archive -Path "package/$name" -DestinationPath "$name.zip"
-          if (-not (Test-Path build/src/d3d9/d3d9.pdb)) { throw "The build wrote no d3d9.pdb" }
-          Compress-Archive -Path build/src/d3d9/d3d9.pdb -DestinationPath "$name-symbols.zip"
-          $lines = foreach ($file in "$name.zip", "$name-symbols.zip") {
-            "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())  $file"
-          }
-          $lines | Set-Content -Path "$name.sha256" -Encoding ascii
+          # Nothing but these three files may be published, so no file of the DLSS SDK either
+          $expected = "LICENSE", "README.md", "d3d9.dll"
+          $zip = [System.IO.Compression.ZipFile]::OpenRead("$PWD/$name.zip")
+          $found = $zip.Entries | Where-Object Name | ForEach-Object Name
+          $zip.Dispose()
+          if (Compare-Object $expected $found) { throw "Unexpected files in the package: $found" }
+          "$((Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower())  $name.zip" |
+            Set-Content -Path "$name.sha256" -Encoding ascii
           "SWVK_PACKAGE=$name" >> $env:GITHUB_ENV
+
+      # GitHub adds its list of changes below this text. The first line is required for every binary
+      # that is built with the SDK; keep its wording.
+      - name: Write the release notes
+        shell: pwsh
+        run: |
+          $notes = @(
+            'This software contains source code provided by NVIDIA Corporation.'
+            ''
+            '- Texture filtering now follows the in-game setting: the default of `d3d9.samplerAnisotropy` is `0`, which means that the game decides.'
+            '- DLAA is available for NVIDIA RTX graphics cards. Copy `nvngx_dlss.dll` (not included) next to `swtor.exe` to turn it on; no entry in `swvk.conf` is needed. The anti-aliasing option in the game''s menu chooses the model. To turn it off, delete the file or set `d3d9.dlaa = False`. See the README.'
+            ''
+          )
+          $notes | Set-Content -Path release_notes.md -Encoding utf8
 
       - name: Publish the release
         shell: pwsh
@@ -78,7 +107,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >
           gh release create "${{ github.ref_name }}"
-          "$env:SWVK_PACKAGE.zip" "$env:SWVK_PACKAGE-symbols.zip" "$env:SWVK_PACKAGE.sha256"
+          "$env:SWVK_PACKAGE.zip" "$env:SWVK_PACKAGE.sha256"
           --title "SWVK $env:SWVK_VERSION"
+          --notes-file release_notes.md
           --generate-notes
           --verify-tag

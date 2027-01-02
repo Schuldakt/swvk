@@ -27,6 +27,8 @@
 #include <swtor-vk/compute.hxx>
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/format.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
+#include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/framebuffer.hxx>
 #include <swtor-vk/graphics.hxx>
 #include <swtor-vk/graphics_state.hxx>
@@ -1083,8 +1085,9 @@ auto SwvkGraphicsPipeline::getPipelineHandle(const SwvkGraphicsPipelineStateInfo
 
 auto SwvkGraphicsPipeline::getNewInstance(const SwvkGraphicsPipelineStateInfo& state)
   -> SwvkGraphicsPipelineInstance* {
-  const auto Start                      = dakt::chrono::steady_clock::now();
-  const bool bLink                      = canCreateBasePipeline(state);
+  const auto   Start                    = dakt::chrono::steady_clock::now();
+  const int64t LinkStart                = SwvkFrameLog::now();
+  const bool   bLink                    = canCreateBasePipeline(state);
 
   // This thread does not compile the libraries. Do not lock the pipeline while it waits, since the
   // optimized pipeline for the state may be finished before them.
@@ -1114,6 +1117,9 @@ auto SwvkGraphicsPipeline::getNewInstance(const SwvkGraphicsPipelineStateInfo& s
     // It cannot be linked, so there was no way around it
     m_manager->stats().numDrawCompiles += 1U;
     m_manager->addDrawWait(Start, "the whole pipeline of", m_debug_name);
+  } else if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics();
+             bNew && pDiagnostics != nullptr) [[unlikely]] {
+    pDiagnostics->addEvent(SwvkFrameEvent::kPipelineLink, LinkStart, 0U, m_debug_name);
   }
 
   // If necessary, compile an optimized pipeline variant

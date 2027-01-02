@@ -291,6 +291,7 @@ D3D9CommonTexture::D3D9CommonTexture(D3D9DeviceEx*                device,
   m_shadow           = determineShadowState();
   m_upgraded_to_d32f = isUpgradedDepthFormat(m_desc.format, m_mapping.format());
   m_supports_fetch4  = determineFetch4Compatibility();
+  m_sample_count     = determineSampleCount();
 
   if (usesImage(m_desc)) {
     m_image = createPrimaryImage();
@@ -535,7 +536,8 @@ auto D3D9CommonTexture::createPrimaryImage() const -> Rc<SwvkImage> {
     imageInfo.shared  = VK_TRUE;
   }
 
-  // The description was checked before
+  // The description was checked before. The driver has to support what the application asks for,
+  // even if the image gets a single sample in the end.
   if (FAILED(decodeMultiSampleType(
         m_desc.multiSample, m_desc.multisampleQuality, &imageInfo.sampleCount))) {
     return nullptr;
@@ -605,7 +607,19 @@ auto D3D9CommonTexture::createPrimaryImage() const -> Rc<SwvkImage> {
     imageInfo.debugName = debugName.c_str();
   }
 
+  imageInfo.sampleCount = m_sample_count;
   return m_device->getSwvkDevice()->createImage(imageInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+}
+
+auto D3D9CommonTexture::determineSampleCount() const noexcept -> VkSampleCountFlagBits {
+  VkSampleCountFlagBits result = VK_SAMPLE_COUNT_1_BIT;
+
+  if (!m_device->hasSingleSamples()) {
+    // The description was checked before
+    dakt::ignore = decodeMultiSampleType(m_desc.multiSample, m_desc.multisampleQuality, &result);
+  }
+
+  return result;
 }
 
 auto D3D9CommonTexture::determineShadowState() const noexcept -> bool {

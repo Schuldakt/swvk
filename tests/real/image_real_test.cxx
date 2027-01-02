@@ -401,6 +401,18 @@ void checkTextures(test::Checker& checker, const RealDevice& real) {
   checkTexture(checker, real, volume, VK_IMAGE_VIEW_TYPE_3D);
 }
 
+/// @brief Textures that are created, used and dropped as if an image was being presented
+///
+/// They are bound to their memory when they are first used, and destroyed after the present.
+void checkDeferredTextures(test::Checker& checker, const RealDevice& real) {
+  SwvkMemoryAllocator& allocator = real.device()->objects().memoryManager();
+
+  allocator.setPresenting(true);
+  checkTextures(checker, real);
+  allocator.setPresenting(false);
+  allocator.performTimedTasks();
+}
+
 /// @brief Views that differ from the image in type, format, range or swizzle
 void checkViews(test::Checker& checker, const RealDevice& real) {
   constexpr dakt::array kFormats = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB};
@@ -797,6 +809,7 @@ void run(test::Checker& checker) {
     test::real::forEachModel(checker,
                              [&checker](const RealDevice& real) -> void {
                                checkTextures(checker, real);
+                               checkDeferredTextures(checker, real);
                                checkViews(checker, real);
                                checkAttachments(checker, real);
                                checkRelocation(checker, real);

@@ -10,9 +10,11 @@
 #include <array>
 #include <bit>
 #include <cstddef>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -34,6 +36,9 @@
 #include <swtor-vk/adapter.hxx>
 #include <swtor-vk/context.hxx>
 #include <swtor-vk/format.hxx>
+#include <swtor-vk/frame_calls.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
+#include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/framebuffer.hxx>
 #include <swtor-vk/image.hxx>
 #include <swtor-vk/memory.hxx>
@@ -642,6 +647,16 @@ void fillImage(SwvkContext& context, const ColorFillInfo& info) {
   }
 }
 
+/// @returns Name of a pool for the frame diagnostics
+constexpr auto describePool(D3DPOOL pool) noexcept -> dakt::string_view {
+  switch (pool) {
+    case D3DPOOL_DEFAULT  : return "default";
+    case D3DPOOL_MANAGED  : return "managed";
+    case D3DPOOL_SYSTEMMEM: return "system memory";
+    default               : return "scratch";
+  }
+}
+
 } // namespace
 
 // Creation
@@ -711,8 +726,10 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::CreateTexture(UINT                width,
   }
 
   try {
-    const auto Texture = makeCom<D3D9Texture2D>(this, desc, isExtended(), pImportedPointer);
+    const int64t Start   = SwvkFrameLog::now();
+    const auto   Texture = makeCom<D3D9Texture2D>(this, desc, isExtended(), pImportedPointer);
     initTexture(*Texture->getCommonTexture());
+    noteCreation(Start, *Texture->getCommonTexture());
     rejectSharing(pSharedHandle);
 
     *ppTexture = Texture.ref();
@@ -769,8 +786,10 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::CreateVolumeTexture(UINT                   
   }
 
   try {
-    const auto Texture = makeCom<D3D9Texture3D>(this, desc, isExtended());
+    const int64t Start   = SwvkFrameLog::now();
+    const auto   Texture = makeCom<D3D9Texture3D>(this, desc, isExtended());
     initTexture(*Texture->getCommonTexture());
+    noteCreation(Start, *Texture->getCommonTexture());
 
     *ppVolumeTexture = Texture.ref();
     return D3D_OK;
@@ -826,8 +845,10 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::CreateCubeTexture(UINT                    e
   }
 
   try {
-    const auto Texture = makeCom<D3D9TextureCube>(this, desc, isExtended());
+    const int64t Start   = SwvkFrameLog::now();
+    const auto   Texture = makeCom<D3D9TextureCube>(this, desc, isExtended());
     initTexture(*Texture->getCommonTexture());
+    noteCreation(Start, *Texture->getCommonTexture());
 
     *ppCubeTexture = Texture.ref();
     return D3D_OK;
@@ -901,7 +922,8 @@ auto D3D9DeviceEx::createBuffer(const D3D9BufferDesc& desc,
   }
 
   try {
-    const auto Object = makeCom<Buffer>(this, desc, isExtended());
+    const int64t Start  = SwvkFrameLog::now();
+    const auto   Object = makeCom<Buffer>(this, desc, isExtended());
 
     // The device cannot be reset if there's any remaining default resources. Counted before
     // anything can throw, because the destructor of the buffer counts down.
@@ -910,6 +932,7 @@ auto D3D9DeviceEx::createBuffer(const D3D9BufferDesc& desc,
     }
 
     m_initializer.initBuffer(Object->getCommonBuffer());
+    noteCreation(Start, desc);
 
     *ppBuffer = Object.ref();
     return D3D_OK;
@@ -1069,8 +1092,10 @@ auto D3D9DeviceEx::createSurface(D3D9CommonTextureDesc desc,
   }
 
   try {
+    const int64t Start = SwvkFrameLog::now();
     const auto Surface = makeCom<D3D9Surface>(this, desc, isExtended(), nullptr, pImportedPointer);
     initTexture(*Surface->getCommonTexture());
+    noteCreation(Start, *Surface->getCommonTexture());
     rejectSharing(sharedHandle);
 
     *ppSurface = Surface.ref();
@@ -1089,6 +1114,48 @@ void D3D9DeviceEx::initTexture(D3D9CommonTexture& texture) {
   }
 
   m_initializer.initTexture(texture);
+}
+
+void D3D9DeviceEx::noteCreation(int64t start, D3D9CommonTexture& texture) const {
+  SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics();
+
+  if (pDiagnostics == nullptr) [[likely]] {
+    return;
+  }
+
+  const D3D9CommonTextureDesc& desc  = texture.desc();
+  SwvkFrameEvent               event = SwvkFrameEvent::kTexture;
+
+  if ((desc.usage & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)) != 0U) {
+    event = SwvkFrameEvent::kTarget;
+  } else if (texture.getType() == D3DRTYPE_SURFACE) {
+    event = SwvkFrameEvent::kSurface;
+  }
+
+  pDiagnostics->addEvent(event,
+                         start,
+                         texture.getTotalSize(),
+                         dakt::format("{}x{}x{}, {} layers, {} levels, {}, {}",
+                                      desc.width,
+                                      desc.height,
+                                      desc.depth,
+                                      desc.arraySize,
+                                      desc.mipLevels,
+                                      str::format(desc.format),
+                                      describePool(desc.pool)));
+}
+
+void D3D9DeviceEx::noteCreation(int64t start, const D3D9BufferDesc& desc) const {
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->addEvent(SwvkFrameEvent::kBuffer,
+                           start,
+                           desc.size,
+                           dakt::format("{}{}, {}",
+                                        (desc.usage & D3DUSAGE_DYNAMIC) != 0U ? "dynamic " : "",
+                                        desc.type == D3DRTYPE_INDEXBUFFER ? "indices" : "vertices",
+                                        describePool(desc.pool)));
+  }
 }
 
 auto D3D9DeviceEx::determineInitialTextureMemory() const -> int64t {
@@ -1118,6 +1185,7 @@ auto D3D9DeviceEx::lockImage(D3D9CommonTexture& texture,
                              D3DLOCKED_BOX&     lockedBox,
                              const D3DBOX*      box,
                              DWORD              flags) -> HRESULT {
+  const auto                   Timer       = timeCall(SwvkFrameCall::kLockTexture);
   const auto                   Lock        = lockDevice();
 
   const D3D9CommonTextureDesc& desc        = texture.desc();
@@ -1232,6 +1300,7 @@ auto D3D9DeviceEx::readBackTexture(D3D9CommonTexture& texture, UINT subresource,
 }
 
 auto D3D9DeviceEx::unlockImage(D3D9CommonTexture& texture, UINT face, UINT mipLevel) -> HRESULT {
+  const auto    Timer       = timeCall(SwvkFrameCall::kUnlockTexture);
   const auto    Lock        = lockDevice();
 
   const uint32t Subresource = texture.calcSubresource(face, mipLevel);
@@ -1388,8 +1457,9 @@ void D3D9DeviceEx::copyTextureData(D3D9CommonTexture& dstTexture,
     + (static_cast<VkDeviceSize>(Region->srcBlock.y) * RowPitch)
     + (static_cast<VkDeviceSize>(Region->srcBlock.x) * formatInfo.elementSize);
 
-  const D3D9BufferSlice Slice =
-    allocStagingBuffer(util::flattenImageExtent(Region->blockCount) * formatInfo.elementSize);
+  const VkDeviceSize Size = util::flattenImageExtent(Region->blockCount) * formatInfo.elementSize;
+  const D3D9BufferSlice Slice = allocStagingBuffer(Size);
+  noteUpload(SwvkFrameUpload::kTexture, Size);
 
   util::packImageData(stagingBytes(Slice),
                       srcTexture.getDataBytes(srcSubresource).subspan(SrcStart),
@@ -1459,7 +1529,9 @@ auto D3D9DeviceEx::convertTextureData(D3D9CommonTexture& dstTexture,
   // Upstream counts the planes twice in the distance of the slices, and reads past the end of
   // volumes. The converter can not handle the 4 aligned pitch so we always repack into a staging
   // buffer
-  const D3D9BufferSlice Slice   = allocStagingBuffer(srcTexture.getSubresourceSize(srcSubresource));
+  const VkDeviceSize    Size    = srcTexture.getSubresourceSize(srcSubresource);
+  const D3D9BufferSlice Slice   = allocStagingBuffer(Size);
+  noteUpload(SwvkFrameUpload::kTexture, Size);
 
   util::packImageData(stagingBytes(Slice),
                       srcTexture.getDataBytes(srcSubresource),
@@ -1939,6 +2011,11 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::StretchRect(IDirect3DSurface9*   pSourceSur
 
   pDst->getCommonTexture()->addStencilBits(pSrc->getCommonTexture()->getStencilBits());
   markWrittenByGpu(*pDst->getCommonTexture(), pDst->getSubresource());
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    observeDlaaCopy(*pSrc, *pDst);
+  }
+
   return D3D_OK;
 }
 

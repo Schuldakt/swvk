@@ -166,7 +166,7 @@ void SwvkCheckpointBuffer::printHangInfo() {
         logHangCommands(queue, HangTop, HangBottom);
       }
     }
-  } else {
+  } else if (!m_checkpoints.empty()) {
     Logger::error("Cannot determine hang location.");
   }
 
@@ -350,6 +350,7 @@ void SwvkCheckpointBuffer::logDeviceFaults() {
   }
 
   if (faultCount == 0U) {
+    Logger::error("The driver reports no fault.");
     return;
   }
 
@@ -376,6 +377,9 @@ void SwvkCheckpointBuffer::logDeviceFaults() {
     if ((fault.flags & VK_DEVICE_FAULT_FLAG_MEMORY_ADDRESS_KHR) != 0U) {
       Logger::error(
         str::format("- Memory address: ", faultAddressToString(fault.faultAddressInfo)));
+      Logger::error("  "
+                    + m_device->memoryAllocator().describeAddress(
+                      fault.faultAddressInfo.reportedAddress));
     }
 
     if ((fault.flags & VK_DEVICE_FAULT_FLAG_INSTRUCTION_ADDRESS_KHR) != 0U) {

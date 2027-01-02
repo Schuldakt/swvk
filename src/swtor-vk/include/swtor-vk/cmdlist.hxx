@@ -981,6 +981,20 @@ class SwvkCommandList : public RcObject {
     /// @brief Has the descriptor heaps bound again on the next draw or dispatch
     void invalidateDescriptorHeapBinding() noexcept { m_descriptor_heap_invalidated = true; }
 
+    /// @brief Lets code that is not ours record into the execution command buffer
+    ///
+    /// Use it right after @ref SwvkContext::beginExternalRendering, which makes the context set up
+    /// all other state again. Nothing is known about what is recorded, so the descriptor heaps or
+    /// descriptor buffers are bound again, and the caller has to record barriers for it.
+    /// @param fn Called with the command buffer. It may neither end nor submit it.
+    /// @returns What @p fn returns
+    template <dakt::invocable<VkCommandBuffer> Fn> auto recordExternal(const Fn& fn) {
+      markUsed(SwvkCmdBuffer::kExecBuffer);
+      auto result = fn(getCmdBuffer());
+      restoreDescriptorBindings();
+      return result;
+    }
+
   private:
     /// Number of fences and submissions stored without a heap allocation
     static constexpr usize kEmbeddedEntries = 4U;
@@ -1105,6 +1119,9 @@ class SwvkCommandList : public RcObject {
     void rebindResourceHeap();
 
     void rebindDescriptorBuffers();
+
+    /// @brief Binds the descriptor heaps or buffers of the execution command buffer again
+    void restoreDescriptorBindings();
 
     void bindSamplerHeap(VkCommandBuffer cmdBuffer);
 
