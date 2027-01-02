@@ -9,6 +9,7 @@ target_sources(
     FILES adapter.cxx annotation.cxx buffer.cxx common_buffer.cxx constant_buffer.cxx constant_copy.cxx
           constant_set.cxx cursor.cxx
           common_texture.cxx device.cxx device_bind.cxx device_draw.cxx device_fixed_function.cxx device_misc.cxx device_state.cxx device_swapchain.cxx device_texture.cxx fixed_function.cxx
+          dlaa.cxx dlaa_camera.cxx dlaa_dump.cxx dlaa_frame.cxx dlaa_jitter.cxx dlaa_log.cxx dlaa_motion.cxx dlaa_objects.cxx dlaa_pass.cxx dlaa_preset.cxx dlaa_renderer.cxx dlaa_view.cxx
           format_helpers.cxx initializer.cxx input_layout.cxx surface.cxx texture.cxx volume.cxx
           fixed_function_state.cxx format.cxx
           interface.cxx known_pipelines.cxx monitor.cxx names.cxx options.cxx query.cxx shader.cxx shader_analysis.cxx
@@ -33,6 +34,18 @@ target_sources(
       include/d3d9/cursor.hxx
       include/d3d9/device.hxx
       include/d3d9/device_child.hxx
+      include/d3d9/dlaa.hxx
+      include/d3d9/dlaa_camera.hxx
+      include/d3d9/dlaa_dump.hxx
+      include/d3d9/dlaa_frame.hxx
+      include/d3d9/dlaa_jitter.hxx
+      include/d3d9/dlaa_log.hxx
+      include/d3d9/dlaa_motion.hxx
+      include/d3d9/dlaa_objects.hxx
+      include/d3d9/dlaa_pass.hxx
+      include/d3d9/dlaa_preset.hxx
+      include/d3d9/dlaa_renderer.hxx
+      include/d3d9/dlaa_view.hxx
       include/d3d9/fixed_function.hxx
       include/d3d9/fixed_function_state.hxx
       include/d3d9/format.hxx
@@ -63,6 +76,7 @@ target_sources(
       include/d3d9/swapchain.hxx
       include/d3d9/texture.hxx
       include/d3d9/texture_object.hxx
+      include/d3d9/timed_device.hxx
       include/d3d9/util.hxx
       include/d3d9/vertex_declaration.hxx
       include/d3d9/volume.hxx
@@ -78,6 +92,8 @@ target_sources(
       shaders/generated/d3d9/shaders/convert_x8l8v8u8_comp.hxx
       shaders/generated/d3d9/shaders/convert_yuy2_uyvy_comp.hxx
       shaders/generated/d3d9/shaders/convert_yv12_comp.hxx
+      shaders/generated/d3d9/shaders/dlaa_compose_comp.hxx
+      shaders/generated/d3d9/shaders/dlaa_view_comp.hxx
       shaders/generated/d3d9/shaders/fixed_function_frag.hxx
       shaders/generated/d3d9/shaders/fixed_function_sample_frag.hxx
       shaders/generated/d3d9/shaders/fixed_function_vert.hxx)
@@ -96,6 +112,7 @@ set_source_files_properties(
   version.rc PROPERTIES OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/known_pipelines.txt"
                         INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(d3d9 PROPERTIES PREFIX "" OUTPUT_NAME d3d9 DEBUG_POSTFIX "")
+swvk_optimize(d3d9)
 target_compile_options(
   d3d9
   PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra

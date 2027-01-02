@@ -1149,6 +1149,75 @@ void checkKnownPipelines(test::Checker& checker) {
   fake::state().onCreate = {};
 }
 
+/// If multisampled targets really have one sample, no pipeline is compiled for more
+void checkSingleSampled(test::Checker& checker) {
+  constexpr uint32t kAllSamples = 0xFFFFU;
+
+  /// @brief What is known, and how many pipelines are compiled for one sample and for four
+  struct Session {
+      bool    isSingle = false;
+      uint32t single   = 0U;
+      uint32t four     = 0U;
+  };
+
+  // The same state with both numbers of samples, and another one only with four
+  auto single = makeState();
+  auto four   = makeState();
+  auto lines  = makeState(VK_PRIMITIVE_TOPOLOGY_LINE_LIST);
+  single.ms   = SwvkMsInfo(VK_SAMPLE_COUNT_1_BIT, kAllSamples, VK_FALSE);
+  four.ms     = SwvkMsInfo(VK_SAMPLE_COUNT_4_BIT, kAllSamples, VK_FALSE);
+  lines.ms    = four.ms;
+
+  const CacheFolder    Folder;
+  const Rc<SwvkDevice> Device   = fake::makeDevice();
+  const auto           Register = [](SwvkPipelineManager& manager) -> SwvkGraphicsPipeline* {
+    const ShaderRef Vs = makeNamedShader(VK_SHADER_STAGE_VERTEX_BIT, "vs.1");
+    const ShaderRef Fs = makeNamedShader(VK_SHADER_STAGE_FRAGMENT_BIT, "fs.1");
+    manager.registerShader(Vs);
+    manager.registerShader(Fs);
+    return manager.createGraphicsPipeline({.vs = Vs, .fs = Fs});
+  };
+
+  {
+    SwvkPipelineManager   manager(Device.ptr());
+    SwvkGraphicsPipeline* pPipeline = Register(manager);
+
+    for (const auto& state : {single, four, lines}) {
+      checker.check(pPipeline->getPipelineHandle(state).handle != VK_NULL_HANDLE, "a draw");
+    }
+
+    checker.check(waitForTasks(manager, manager.getWorkerStats().tasksTotal), "all tasks are done");
+  }
+
+  // The one in the middle does not change the file for the last one
+  for (const Session& session : {
+        Session{.isSingle = false, .single = 1U, .four = 2U},
+        Session{ .isSingle = true, .single = 2U, .four = 0U},
+        Session{.isSingle = false, .single = 1U, .four = 2U}
+  }) {
+    SwvkPipelineManager   manager(Device.ptr());
+    dakt::atomic<uint32t> singleCount = {0U};
+    dakt::atomic<uint32t> fourCount   = {0U};
+
+    fake::state().onCreate            = [&](const fake::Record& record) -> void {
+      if (record.stages.size() > 1U && record.multisample) {
+        (record.multisample->rasterizationSamples == VK_SAMPLE_COUNT_1_BIT ? singleCount
+                                                                           : fourCount) += 1U;
+      }
+    };
+
+    manager.setSingleSampled(session.isSingle);
+    static_cast<void>(Register(manager));
+    checker.check(waitForTasks(manager, manager.getWorkerStats().tasksTotal), "all tasks are done");
+    fake::state().onCreate = {};
+
+    checker.check(singleCount == session.single && fourCount == session.four,
+                  "pipelines for each number of samples");
+    checker.check(manager.stats().numPrebuiltPipelines == session.single + session.four,
+                  "nothing is compiled twice");
+  }
+}
+
 /// Drawing with other states goes on while a known pipeline is compiled
 void checkKnownPipelineInFlight(test::Checker& checker) {
   const CacheFolder    Folder;
@@ -1466,6 +1535,7 @@ auto run() -> int {
   checkSpecializedLibrary(checker);
   checkRaisedPriority(checker);
   checkKnownPipelines(checker);
+  checkSingleSampled(checker);
   checkKnownPipelineInFlight(checker);
   checkStoreWhileBusy(checker);
   checkUnusedLibraries(checker);

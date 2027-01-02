@@ -64,3 +64,21 @@ SOFTWARE.
 
 The headers in include/vulkan, include/spirv and include/native/directx are
 separate projects, included as git submodules, each under its own license.
+
+--------------------------------------------------------------------------------
+
+NVIDIA DLSS SDK
+
+The folder NVIDIADLSS is a git submodule that points to NVIDIA's own repository
+(https://github.com/NVIDIA/DLSS). This repository contains no file of the SDK and
+does not redistribute it. The SDK is NVIDIA's property and is under the NVIDIA RTX
+SDKs License in NVIDIADLSS/LICENSE.txt, and under no other license: none of the
+licenses above applies to it, grants any right in it, or asks that it be disclosed
+or distributed in source code form, licensed for making derivative works, or
+redistributable at no charge.
+
+This software contains source code provided by NVIDIA Corporation.
+
+A d3d9.dll that is built with the SDK contains parts of it in object code form.
+Those parts stay under NVIDIA's license. The file nvngx_dlss.dll is not part of
+this project and is not distributed with it.

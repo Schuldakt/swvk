@@ -28,9 +28,6 @@ DAKTLIB_BEGIN_NAMESPACE_SWVK
 
 namespace {
 
-constexpr dakt::array<dakt::string_view, kFrameWaitCount> kWaitNames = {
- "backlog", "commands", "resource", "upload", "image", "latency", "submission", "creation"};
-
 constexpr dakt::array<dakt::string_view, kFrameFlushCount> kFlushNames = {
  "target", "scene", "capacity", "present", "wait", "other"};
 
@@ -137,7 +134,7 @@ auto describeFrame(const SwvkFrameRecord& record) -> dakt::string {
   for (usize i = 0U; i < kFrameWaitCount; i++) {
     if (record.waitCount[i] != 0U) {
       text += dakt::format(
-        " {} {:.1f} ms ({})", kWaitNames[i], toMs(record.waitTime[i]), record.waitCount[i]);
+        " {} {:.1f} ms ({})", kFrameWaitNames[i], toMs(record.waitTime[i]), record.waitCount[i]);
       bAny = true;
     }
   }
@@ -171,7 +168,7 @@ auto describeFrames(const SwvkFrameTotals& totals) -> dakt::string {
 
   for (usize i = 0U; i < kFrameWaitCount; i++) {
     text += dakt::format(" {} {:.3f} {:.1f}",
-                         kWaitNames[i],
+                         kFrameWaitNames[i],
                          toMs(totals.waitTime[i]) / Frames,
                          toMs(totals.waitMax[i]));
   }
@@ -208,7 +205,7 @@ SwvkFrameLog::SwvkFrameLog() {
             "executed\tcs_cycles\tpresented\tcompleted\tlongest_wait\tlongest_wait_at\tshader_"
             "wait\tkernel_time\tpage_faults";
 
-  for (const dakt::string_view Name : kWaitNames) {
+  for (const dakt::string_view Name : kFrameWaitNames) {
     m_file << "\twait_" << Name << "\tn_" << Name;
   }
 

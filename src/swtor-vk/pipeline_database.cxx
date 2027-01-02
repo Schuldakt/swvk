@@ -20,6 +20,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -32,6 +33,7 @@
 #include <util/file.hxx>
 #include <util/string.hxx>
 #include <util/thread.hxx>
+#include <vulkan/loader.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
@@ -162,6 +164,24 @@ auto parseState(dakt::string_view text) noexcept -> dakt::optional<SwvkGraphicsP
 
 } // namespace
 
+auto toSingleSampled(const SwvkGraphicsPipelineStateInfo& state) noexcept
+  -> dakt::optional<SwvkGraphicsPipelineStateInfo> {
+  constexpr uint32t kAllSamples = 0xFFFFU;
+
+  // There is no sample count without any target
+  if (state.ms.sampleCount() <= VK_SAMPLE_COUNT_1_BIT) {
+    return state;
+  }
+
+  if (state.ms.enableAlphaToCoverage() != VK_FALSE) {
+    return dakt::nullopt;
+  }
+
+  SwvkGraphicsPipelineStateInfo result = state;
+  result.ms                            = SwvkMsInfo(VK_SAMPLE_COUNT_1_BIT, kAllSamples, VK_FALSE);
+  return result;
+}
+
 auto SwvkKnownPipeline::eq(const SwvkKnownPipeline& other) const noexcept -> bool {
   return vs == other.vs && fs == other.fs && state.eq(other.state);
 }
@@ -233,16 +253,52 @@ auto SwvkPipelineDatabase::usesShader(const dakt::string& name) const -> bool {
   return Entry != m_shaders.end() && !Entry->second.pipelines.empty();
 }
 
+auto SwvkPipelineDatabase::setSingleSampled(bool isSingleSampled) -> usize {
+  const dakt::scoped_lock Lock(m_mutex);
+
+  if (dakt::exchange(m_is_single_sampled, isSingleSampled) == isSingleSampled) {
+    return 0U;
+  }
+
+  usize count = 0U;
+
+  for (uint32t i = 0U; i < m_entries.size(); i++) {
+    const SwvkKnownPipeline& pipeline = m_entries[i].pipeline;
+
+    // Some may be waiting already. takeNext() leaves out what it has returned.
+    if (pipeline.state.ms.sampleCount() > VK_SAMPLE_COUNT_1_BIT && isAvailableLocked(pipeline)) {
+      m_available.push(i);
+      count += 1U;
+    }
+  }
+
+  return count;
+}
+
 auto SwvkPipelineDatabase::takeNext() -> dakt::optional<SwvkKnownPipeline> {
   const dakt::scoped_lock Lock(m_mutex);
 
-  if (m_available.empty()) {
-    return dakt::nullopt;
+  while (!m_available.empty()) {
+    SwvkKnownPipeline pipeline = m_entries[m_available.top()].pipeline;
+    m_available.pop();
+
+    if (m_is_single_sampled) {
+      const auto State = toSingleSampled(pipeline.state);
+
+      if (!State) {
+        continue;
+      }
+
+      pipeline.state = *State;
+    }
+
+    // Two entries can be the same with one sample
+    if (m_taken.insert(pipeline).second) {
+      return pipeline;
+    }
   }
 
-  const uint32t Index = m_available.top();
-  m_available.pop();
-  return m_entries[Index].pipeline;
+  return dakt::nullopt;
 }
 
 void SwvkPipelineDatabase::addUse(const SwvkKnownPipeline& pipeline) {

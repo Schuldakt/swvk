@@ -36,6 +36,7 @@
 #include <swtor-vk/context.hxx>
 #include <swtor-vk/cs.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <util/error.hxx>
 #include <util/string.hxx>
 #include <vulkan/loader.hxx>
@@ -129,18 +130,29 @@ auto D3D9DeviceEx::initialReset(D3DPRESENT_PARAMETERS* parameters, D3DDISPLAYMOD
 
   executeFlush(false);
   synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    updateDlaaBackBuffer();
+    applyDlaaActivity(m_dlaa->isActive());
+  }
+
   return D3D_OK;
 }
 
 auto STDMETHODCALLTYPE D3D9DeviceEx::Reset(D3DPRESENT_PARAMETERS* pPresentationParameters)
   -> HRESULT {
-  const auto Lock = lockDevice();
+  const SwvkFrameEventTimer Timer(m_device->diagnostics(), SwvkFrameEvent::kReset, "");
+  const auto                Lock = lockDevice();
 
   if (pPresentationParameters == nullptr) [[unlikely]] {
     return D3DERR_INVALIDCALL;
   }
 
   m_device_lost_state = D3D9DeviceLostState::kOk;
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    observeDlaaReset();
+  }
 
   if (isExtended()) {
     releaseTargetsForReset();
@@ -165,6 +177,11 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::Reset(D3DPRESENT_PARAMETERS* pPresentationP
 
   executeFlush(true);
   synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    updateDlaaBackBuffer();
+    applyDlaaActivity(m_dlaa->isActive());
+  }
 
   if (m_options.deferSurfaceCreation) {
     m_reset_counter++;
@@ -261,7 +278,8 @@ auto D3D9DeviceEx::resetSwapChainNoThrow(D3DPRESENT_PARAMETERS* parameters,
 
 auto STDMETHODCALLTYPE D3D9DeviceEx::ResetEx(D3DPRESENT_PARAMETERS* pPresentationParameters,
                                              D3DDISPLAYMODEEX* pFullscreenDisplayMode) -> HRESULT {
-  const auto Lock = lockDevice();
+  const SwvkFrameEventTimer Timer(m_device->diagnostics(), SwvkFrameEvent::kReset, "");
+  const auto                Lock = lockDevice();
 
   if (pPresentationParameters == nullptr) [[unlikely]] {
     return D3DERR_INVALIDCALL;
@@ -398,6 +416,10 @@ auto D3D9DeviceEx::resetSwapChain(D3DPRESENT_PARAMETERS* parameters,
   }
 
   D3DPRESENT_PARAMETERS& first = Heads.front();
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    decideDlaa(first);
+  }
 
   if (m_implicit_swapchain != nullptr) {
     const HRESULT Result = m_implicit_swapchain->reset(first, fullscreenMode);
@@ -673,6 +695,10 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::PresentEx(const RECT*    pSourceRect,
                                                const RGNDATA* pDirtyRegion,
                                                DWORD          dwFlags) -> HRESULT {
   const auto Lock = lockDevice();
+
+  if (m_dlaa != nullptr) [[unlikely]] {
+    endDlaaFrame();
+  }
 
   if (m_cursor.isSoftwareCursor()) {
     D3D9SoftwareCursor& cursor = m_cursor.getSoftwareCursor();

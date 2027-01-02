@@ -143,7 +143,8 @@ Full-size match: the first 4,096 bytes of the top level and the size are equal t
 - **Humanoid atlases, `AtlasQuality=2`:** 51 opaque draws in captures 1 and 2 have a 1024x512 or 512x512 atlas, 77 have a small one, side by side. Capture 3 has
   only small ones. Large and small ones occur at the same distances, so distance does not decide.
 - With `AtlasQuality=0`, the DX9 trace used only the small size. It had pools of 2048x1024 and 512x256, none of 1024x512. That
-  the setting selects the pools is inferred; the settings during that trace are not known.
+  the setting selects the pools is inferred. The owner has since confirmed that every DX9 trace was taken with atlasing on High
+  (`AtlasQuality=0`), and the Fleet capture does fill a few 2048x1024 and 1024x1024 atlases (`docs/TEXTURE_DETAIL_PROBE.md`).
 
 ## 6. Settings
 

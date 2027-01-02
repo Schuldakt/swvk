@@ -64,6 +64,13 @@ struct PresenterTimingFeedback {
     uint64t presentTimeHost  = 0U;
 };
 
+/// @brief How long the parts of a present took, in nanoseconds
+struct PresenterCallTimes {
+    int64t present = 0; ///< In @c vkQueuePresentKHR
+    int64t fence   = 0; ///< Until the driver was done with an earlier present
+    int64t acquire = 0; ///< In @c vkAcquireNextImageKHR
+};
+
 /// @brief Queued frame
 ///
 /// Host times are in ticks of @ref HighResolutionClock.
@@ -182,6 +189,12 @@ class Presenter : public RcObject {
     /// @returns Status of the operation
     [[nodiscard]] auto presentImage(uint64t frameId) -> VkResult;
 
+    /// @returns Where the last @ref presentImage spent its time. Only for the thread that called
+    /// it.
+    [[nodiscard]] auto lastCallTimes() const noexcept -> const PresenterCallTimes& {
+      return m_call_times;
+    }
+
     /// @brief Completes a frame that will not be presented
     ///
     /// Takes the place of @ref presentImage after an error of the submission queue, so that
@@ -297,8 +310,11 @@ class Presenter : public RcObject {
     /// Present timing parameters of a frame
     struct FrameTiming;
 
-    Rc<SwvkDevice>              m_device;
-    Rc<sync::Signal>            m_signal;
+    Rc<SwvkDevice>   m_device;
+    Rc<sync::Signal> m_signal;
+
+    /// Of the thread that has the current image
+    PresenterCallTimes          m_call_times;
 
     Rc<vk::InstanceFn>          m_vki;
     Rc<vk::DeviceFn>            m_vkd;

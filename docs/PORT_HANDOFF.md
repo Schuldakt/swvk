@@ -820,7 +820,7 @@ The test now runs in a higher priority class: 3 s under the same load.
 **Results under load** (16 threads that only compute, and 24 tests at a time):
 
 | Test | Before | Debug | RelWithDebInfo |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `real_cmdlist_test` | 8 of 76 died | 0 of 415 | 0 of 395 |
 | `real_context_clear_test` | not measured | 0 of 76 | 0 of 83 |
 | `real_context_renderpass_test` | not measured | 0 of 77 | 0 of 83 |
@@ -1052,7 +1052,7 @@ it every D3D9 device method is ported; `device_unported.cxx` is deleted and
 
 ## The second capture and the probes (2026-12-26)
 
-- `apitrace/swtor.1.trace` (15.9 GB, 12,796 frames, 305 million calls) is analysed in
+- `apitrace/swtor.1.trace` (15.9 GB, 12,796 frames, 305 million calls) is analyzed in
   `docs/SWTOR_API_TRACE.md`, section "Second capture"; statistics in `build-b2/trace2/`.
   Its replay against our DLL is in `docs/D3D9_HANDOFF.md`, "Second capture".
 - New methods: only `Reset` (14) and `TestCooperativeLevel` (14). No new shaders, no new
@@ -1071,8 +1071,8 @@ it every D3D9 device method is ported; `device_unported.cxx` is deleted and
   from upstream".
 - Load: median 3,175 draws per frame, maximum 7,164; 1,147 new pipelines after frame 1020,
   at most 61 in one frame.
-- `docs/TEXTURE_DETAIL_PROBE.md`: world textures arrive at full size; characters use small
-  atlases (the game's choice); no call asks for texture memory; ranked levers are 16x
+- `docs/TEXTURE_DETAIL_PROBE.md`: world textures arrive at full size; characters mostly use small
+  atlases, a few in Fleet large ones (the game's choice); no call asks for texture memory; ranked levers are 16x
   anisotropy by default, per-sample shading for chosen materials, a mip bias with it,
   full-resolution ambient occlusion, 16-bit scene color.
 - Game settings (owner, 2026-12-26): `AntiAliasingLevel` is 0 off, 2 medium, 3 high, 4 very
@@ -1101,7 +1101,7 @@ it every D3D9 device method is ported; `device_unported.cxx` is deleted and
     AO, AA or grading; its shaders respond more strongly to gloss and normal maps).
 - Open: timing on a quiet machine. The second capture is replayed, see `docs/D3D9_HANDOFF.md`. (Release builds link and have no
   warnings since 2026-12-26: no test uses the fake `D3D9DeviceEx` any more.)
-- Game settings: Character Texture Atlasing High writes `AtlasQuality = 0` (small atlases),
+- Game settings: Character Texture Atlasing High writes `AtlasQuality = 0` (mostly small atlases, see `docs/TEXTURE_DETAIL_PROBE.md`),
   Low writes 1; the DX12 client has 2.
 
 ## Scope decisions (made by the owner)
@@ -1216,7 +1216,7 @@ Second launch: 0 compile waits. Submissions 4.8 to 7.6 per frame. The 4 log erro
 info). CapFrameX, 60 s each, one capture per cell, owner disconnected from Apollo:
 
 | | Fight: ours | Fight: Microsoft's | Fleet: ours | Fleet: Microsoft's |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | FPS | 177.9 | 177.5 | 177.7 | 156.6 |
 | 1 % low | 140.5 | 115.4 | 127.1 | 97.5 |
 | 0.1 % low | 97.3 | 78.0 | 78.2 | 60.0 |
@@ -1263,7 +1263,7 @@ exclusive full screen; the real game on our DLL.
   available now, a DX12 branch may start once the DX9 goals are met, developed against
   what the preview offers and iterated as it gains features. Baseline material already in
   the ignored folders: four RenderDoc captures and two screenshots of the preview client
-  (2026-12-26), analysed in `docs/DX12_VS_DX9.md`.
+  (2026-12-26), analyzed in `docs/DX12_VS_DX9.md`.
 
 - **macOS (owner):** no macOS branch before 1.0. It will then be worked on by a separate
   agent on its own branch; this line of work stays Windows-only, and the Wine and Linux
@@ -1328,7 +1328,7 @@ exclusive full screen; the real game on our DLL.
   initialise, DLSS is reported unavailable, or the feature cannot be created; checked at
   device creation and at every `Reset`.
 - MSAA resolves average in linear light like Microsoft's D3D9 (done).
-- Done 2026-12-26: the wait stage, the static runtime, `d3d9.samplerAnisotropy` default 16.
+- Done 2026-12-26: the wait stage, the static runtime, `d3d9.samplerAnisotropy` default 16 (0 since 2026-12-28).
 - Not yet implemented at the time of writing: the fog option, DLAA stages.
 
 ## Design and lint decisions (made by the owner)
@@ -1367,10 +1367,16 @@ Renames: types `Dxvk*` → `Swvk*`, headers `<swtor-vk/...>`, option keys `swvk.
 `swvk.conf`. Environment variables: `SWVK_LOG_PATH`, `SWVK_LOG_LEVEL`, `SWVK_CONFIG_FILE`,
 `SWVK_CONFIG`, `SWVK_DEBUG`, `SWVK_FILTER_DEVICE_NAME`, `SWVK_FILTER_DEVICE_UUID`,
 `SWVK_SHADER_DUMP_PATH`, `SWVK_SHADER_CACHE`, `SWVK_SHADER_CACHE_PATH`, `SWVK_NO_DIALOGS`, `SWVK_FRAME_LOG`,
-`SWVK_MEMORY_REPORT`.
+`SWVK_HITCH_LOG` (with `SWVK_HITCH_KEY`, `SWVK_HITCH_MIN_MS`, `SWVK_HITCH_FACTOR`), `SWVK_MEMORY_REPORT`.
 
 Behavior:
 
+- **New images are not cleared if they cannot be attachments, on NVIDIA's driver** (2026-12-28, `SwvkContext::initImage`,
+  `SwvkDevicePerfHints::clearImageBug`). Upstream clears them with `vkCmdClearColorImage`. 621.47 still writes to them after the GPU is done, and
+  the device is lost if the memory is gone. They get copies of zeros, like compressed images. Evidence: `docs/DLAA_HANDOFF.md`,
+  "The lost device of preset M".
+- **With DLAA, opaque objects that move are drawn once more, for their motion vectors** (2026-12-29, `SwvkContext::drawObjectMotion`; without
+  an option since 2027-01-01, owner's decision). Upstream has neither DLAA nor this. The draws of the game stay as they are. `docs/DLAA_HANDOFF.md`, "Stage 4: object motion".
 - **Anisotropic filtering follows Microsoft's D3D9** (2026-12-26, `makeSamplerKey`; measurements in
   `docs/D3D9_HANDOFF.md`, "Anisotropic filtering"). Upstream has none of these:
   - Samplers with an effective anisotropy of 8 or more get a LOD bias of -0.25 on Nvidia's
@@ -1440,8 +1446,10 @@ Behavior:
   under synchronization validation without exceptions (`flushValidated()` is removed).
   `real_sync_layer_test` shows the false report with `TOP_OF_PIPE`, and requires that there is none
   with `ALL_COMMANDS`.
-- **`d3d9.samplerAnisotropy` is 16 by default, and is the least value** instead of the only one: a sampler
+- **`d3d9.samplerAnisotropy` is the least value** instead of the only one: a sampler
   gets the larger one of the option and of what the game asks for. **0 and -1 leave it to the game.**
+  **Changed on 2026-12-28 by the owner: the default is 0.** The game's own option (1, 4, 8 or 16) decides
+  without an entry in `swvk.conf`. Version 1.0.0 shipped with 16. Upstream's default is -1.
   See `docs/D3D9_HANDOFF.md`, "Anisotropic filtering".
 - **The C and C++ run-time libraries are linked statically**, into `d3d9.dll` and into all tests and tools
   (`CMAKE_MSVC_RUNTIME_LIBRARY` in `CMakeLists.txt`). `d3d9_dll_imports_test` checks the DLL. A program that
@@ -1468,17 +1476,69 @@ Behavior:
     Upstream copies up to the highest constant ever set, which is all 256. An index beyond every variable reads 0 now. Without a table it is as before.
   - Pipeline variants: the last one found is compared first, before computing a hash. Stencil state is set once if both faces are the same.
 - **Steadier frames** (2026-12-27; numbers in `docs/D3D9_HANDOFF.md`, "Frame pacing"):
+  - **The hitches that are left are the game's own** (closed by the owner on 2027-01-01; logs of 2026-12-29 to 2027-01-01). About 96 % of them (430 of 449 on 2027-01-01) are one wait of the game's main thread, at
+    `swtor.exe+0x4e3341`, for its worker thread (start `swtor.exe+0x4dd540`), which computes for about 31 ms inside of `swtor.exe` with a core to itself (running 95 % of the time). Our DLL and D3DX are never on its stack, and no
+    D3D9 call comes from another thread. Microsoft's D3D9 shows the same hitches (CapFrameX). Tried without effect: `swvk.timerPeriod`, the driver's present method (layered or native), `swvk.tearFree`,
+    `d3d9.maxFrameRate = 170`. Without the affinity rules of Process Lasso one run had fewer hitches, but the machine was not quiet; not followed up. The rest, 1 to 3 per minute, is a wait of about 26 ms for the next image
+    while `vkQueuePresentKHR` is stuck in NVIDIA's driver; no setting changed it. Do not take this up again without new evidence.
   - **A present waits until the GPU is done with the frame, or until something else is queued** (`m_is_present_held` in `queue.cxx`). Upstream presents at once. NVIDIA's driver then waits for the
     GPU inside of `vkQueuePresentKHR`, with a lock that `vkBindImageMemory` needs, so the game stood still when it created a texture. The image could not be shown earlier anyway.
+  - **During a present, no new image is bound to its memory and none is destroyed** (2026-12-29; numbers in `docs/D3D9_HANDOFF.md`, "Textures during a present"). Upstream does both at once, and NVIDIA's driver then lets the
+    thread wait until the present is through. `Presenter::presentImage` tells the allocator (`SwvkMemoryAllocator::setPresenting`). An image that is created meanwhile is bound by its first use, `SwvkImage::handle()` or a view
+    (`SwvkResourceAllocation::bindImage`), which is on `swvk-cs`. If that fails, there is only a line in the log, where upstream throws in the call that creates the image. What is released meanwhile is parked, and freed by
+    the submission thread after the present (`performTimedTasks`). Without a present, both happen at once, as before. New storage for an existing image is always bound at once.
+  - **Vulkan objects are destroyed without the lock of the allocator** (`SwvkMemoryAllocator::freeAllocationNow`). Upstream holds it, so every thread that needs memory waits for the driver as well.
   - **The rest of a frame and the copy to the window are one submission** (`Presenter::isImageReady`, `D3D9DeviceEx::beginSubmission`), upstream two. Not with vertical synchronization, or if there is no image yet:
     the semaphore of the image would hold back the work of the frame.
   - **A log of the frames** (`SwvkFrameLog`): what the thread of the game waited for, and why commands were submitted. Always on, for a line per frame above 100 ms and one at the end; all frames with `SWVK_FRAME_LOG=<file>`.
+- **Option `swvk.timerPeriod`** (2026-12-29, default 0: nothing changes), which upstream does not have: asks Windows for a clock of that many milliseconds for as long as there is a device. An experiment for the game's own
+  waits, see "The first sessions in the game" in `docs/D3D9_HANDOFF.md`. The DLL imports `winmm.dll` for it.
 - **Less memory** (2026-12-27; numbers in `docs/D3D9_HANDOFF.md`, "Memory"; fleet at the peak: video memory 1,989 to 1,722 MiB, private bytes 3,321 to 2,642):
   - **The allocator has pages of 16 KiB and chunks of at most 64 MiB** (mapped: 16 MiB), upstream 64 KiB, 256 MiB and 64 MiB. A page holds at most 64 small allocations, so the second level of the pool allocator is gone. An image of more than 16 MiB gets memory of its own, upstream from 64 MiB on.
     `tools/port` compares the allocator with upstream and will report other addresses; it was not run.
   - **A pipeline library is destroyed after it was compiled in advance**, and created again from the pipeline cache when something is first drawn with it. Upstream keeps all. Not without a pipeline cache of our own. Option `swvk.keepUnusedLibraries`, default `False`.
   - **Static vertex and index buffers in `D3DPOOL_DEFAULT` have a copy in system memory only while they are locked.** Upstream keeps it for good. A later lock without `D3DLOCK_DISCARD` reads the contents back once. Buffers below 4 KiB keep it, and all do after 16 such readbacks. Option `d3d9.releaseBufferCopies`, default `True`. `diff_buffer` needs it off to compare.
   - The allocator counts what memory is used for, and `SWVK_MEMORY_REPORT=<seconds>` writes a report to the log.
+- **Optimization across source files and with a profile** (2027-01-01, `cmake/SwvkOptimize.cmake`), only for Release builds and **both off by default**. Upstream has neither.
+  - `SWVK_ENABLE_LTO=ON`: ThinLTO, which is what CMake uses for Clang. Full LTO was not tried. lld gets `/opt:lldlto=3`, because Clang does not hand its `-O3` to it.
+  - `SWVK_PGO_GENERATE=ON` builds a DLL that counts how often its code runs. It is for the two replays only: never give it to anyone. `LLVM_PROFILE_FILE` says where the counts go, otherwise `pgo/raw` in the build directory.
+    `llvm-profdata merge` makes one file of them, and `SWVK_PGO_PROFILE=<file>` builds with it.
+  - Measured with the two benchmark captures, DLAA off, all DLLs of a series from the same sources, in turn, 8 rounds in which every run met the conditions. Difference to the normal Release build, with its standard error:
+
+    | | LTO, fight | LTO, fleet | LTO and profile, fight | LTO and profile, fleet |
+    | --- | --- | --- | --- | --- |
+    | Mean frame time, ms (of 15.6 / 21.3) | -0.07 ± 0.06; -0.35 ± 0.31 | -0.11 ± 0.07; -0.07 ± 0.15 | -0.37 ± 0.31 | -0.02 ± 0.23 |
+    | `swvk-cs`, us per frame (of 964 / 1,227) | -18 ± 3; -13 ± 3 | -26 ± 4; -16 ± 1 | **-54 ± 3** | **-69 ± 3** |
+    | All `swvk-` threads, us per frame (of 1,459 / 1,828) | -20 ± 4; -14 ± 5 | -26 ± 5; -18 ± 1 | **-64 ± 4** | **-79 ± 4** |
+    | Main thread, our DLL and below, us per frame (of 512 / 636), from stacks, 3 to 5 rounds | -34 ± 10 | -21 ± 9 | **-94 ± 9** | **-73 ± 22** |
+
+    Two numbers are two series. **The frame time does not change beyond noise:** `d3dretrace` has 96 % of the main thread. The processor time of our DLL does.
+  - All 16 frames of the pair have the same pixels as with the normal build, with LTO and with LTO and the profile.
+  - DLL 7.08 MB, with LTO 7.41, with the profile as well 7.07. Linking takes 0.5 s, 9.4 s and 7.5 s. Without debug information, as in a release, the last one has 5.89 MB.
+    Everything with all tests takes 8 minutes with both options on the development PC, and the 211 tests without the GPU pass. Each test is optimized across files as well.
+  - The profile is from the same two captures that were measured, so its gain is the best case. It holds counts, hashes and names of functions, nothing of the game.
+  - **Paths:** Clang names a function of one file after the path on its command line, and every unnamed namespace after a hash of that path. Such a profile held the name of the account 859 times, and would not match in another
+    directory. `-static-func-full-module-prefix=false` and `-static-func-strip-dirname-prefix` only remove the path, not the hash. So both kinds of build replace the source directory with `..` on that command line (`CCC_OVERRIDE_OPTIONS` of Clang's driver).
+    For that, **the build directory has to lie directly in the source directory**, like `build/`; CMake stops otherwise. How deep the source directory lies does not matter.
+    Checked: no path and no name of the account in the profile, and a copy of the sources two folders deeper gives a DLL with the same contents in every section. In both places the same 6 functions have no profile, all from
+    `unbound.cxx` and `mapping.cxx`, which are not in the DLL because nothing uses them. The times above are from a profile before this change, and were not measured again.
+  - **To make a profile for the repository** (proposed place: `cmake/swvk.profdata`, 2.5 MB, with `*.profdata binary` in `.gitattributes`; not added yet). `SWVK_APITRACE_BIN` has to be set, and `SWVK_HITCH_LOG` and the like must not:
+
+    ```sh
+    cmake -S . -B build-pgo-gen -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_RC_COMPILER=llvm-rc \
+        -DSWVK_BUILD_TESTS=OFF -DSWVK_ENABLE_LTO=ON -DSWVK_PGO_GENERATE=ON
+    cmake --build build-pgo-gen --target d3d9
+    for t in Korriban.Fight Fleet; do
+      python -I tools/swtor/measure_replay.py run --work build-pgo-gen/timing --dll build-pgo-gen/src/d3d9/d3d9.dll --configs heap --runs 1 --warm-up 0 \
+          --set $t --trace apitrace/swtor.$t.trace --env "LLVM_PROFILE_FILE=$(pwd -W)/build-pgo-gen/raw/$t-%m.profraw"
+    done
+    llvm-profdata merge -o swvk.profdata build-pgo-gen/raw/*.profraw
+    llvm-profdata show --all-functions swvk.profdata | grep -ciE "$USERNAME|users"      # has to be 0
+    rm -r build-pgo-gen
+    ```
+
+  - **Upkeep:** make it again before each release, after the last change of the code, and whenever the version of Clang changes. A function that has changed is compiled without its profile, with a warning that is never an error
+    (`-Wno-error=backend-plugin`); a new one without any message. The build stays correct either way, only the gain shrinks. Many such warnings in a release build mean that the profile is old.
 
 Upstream bugs fixed in the port:
 
@@ -1705,8 +1765,31 @@ way".
   `_Atomic_integral` does not match the first. Every release therefore runs in the destructor
   of `detail::RefCountedPointerRelease` / `detail::ComRefPointerRelease`. Keep those names. A
   direct `object->Release()` followed by a use of the object is still reported.
-- The Vulkan SDK is installed (`/c/VulkanSDK/1.4.350.0`), which provides glslang for the
-  built-in shaders.
+- The Vulkan SDK is installed (`C:\VulkanSDK\1.4.370.0` since 2026-12-31, before that
+  1.4.350.0), which provides glslang for the built-in shaders and the validation layer. The
+  installer removed the old version. A build folder keeps the old path of glslang in its cache:
+  reconfigure it with `cmake -U SWVK_GLSLANG <folder>` after an SDK update.
+
+## Other platforms (on hold since 2026-12-31)
+
+The owner put Linux and macOS on hold. Nothing was built or tested. What was found out, so
+that it does not have to be found out again:
+
+- **Rule the owner has in mind**, not yet in `CLAUDE.md`: stability and fidelity on Windows
+  first, then other platforms. The build stays Windows only; the other platforms would run the
+  same `d3d9.dll`.
+- **Linux:** the game runs through Wine (Proton or Lutris). Our DLL would be used as a native
+  override: copy `d3d9.dll` next to `swtor.exe`, set the override `d3d9=n,b`, switch off the
+  DXVK that Lutris installs, and set `SWVK_LOG_PATH` to get a log. Untested. Unknown: whether
+  everything the DLL imports exists in Wine (`winmm`, the thread and timer calls of
+  the diagnostics), and DLAA through Proton's NVIDIA libraries.
+- **macOS:** the game's Mac version is a Wine wrapper, so it loads a `d3d9.dll` too. Vulkan
+  would come from KosmicKrisp (conformant Vulkan 1.4 since 2026-12-15, part of the Vulkan SDK
+  1.4.370). On the owner's MacBook Pro M4 Pro it provides everything `device_info.cxx` requires
+  **except `fillModeNonSolid`** (`maintenance6` and `VK_KHR_load_store_op_none` are there; the
+  JSON export of the capability viewer leaves out the newest extensions, the offline viewer
+  shows them). The game's traces would have to be checked for `D3DFILL_WIREFRAME` /
+  `D3DFILL_POINT` before that requirement is made optional. DLAA does not exist there.
 
 ## Open items for the owner
 

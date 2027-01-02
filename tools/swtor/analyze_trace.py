@@ -14,6 +14,8 @@
         python -I tools/swtor/analyze_trace.py queries
     apitrace pickle --calls=0-60000,<first>-<last> apitrace/swtor.1.trace | \\
         python -I tools/swtor/analyze_trace.py merge --first-call <first>
+    apitrace pickle apitrace/swtor.Fleet.trace | \\
+        python -I tools/swtor/analyze_trace.py fills [--format DXT5] [--levels 4] [--material Atlas]
 
 "collect" reads the whole stream once (about 5 minutes for 54 million calls) and keeps only
 counters. "--frames" and "--every" also keep the list of passes of those frames, and "--extract" writes
@@ -22,7 +24,8 @@ names in place of the numbers; its section "events" has the rare calls (Reset, s
 display modes and so on) in their order, and what surrounds each Reset. "compare" prints what only the
 second capture has. "extract" writes the bytecode of the shaders that the dump
 does not have; the game creates all shaders in the first 60,000 calls. "manifest" checks those files and
-writes swtor_shader_dump/manifest_trace.json: facts about each, and the pairs that were drawn. "queries"
+writes swtor_shader_dump/manifest_trace.json: facts about each, and the pairs that were drawn. "fills" says
+which textures of a format get data and are drawn, and how often. "queries"
 prints what the game asks about the graphics card, once for each combination of arguments, with the
 answer and the number of calls; tests/d3d9/interface_queries.hxx has them. "merge" prints how many neighboring
 draws share everything but shader constants, and what ends such a run. Use
@@ -1537,6 +1540,195 @@ QUERY_HIDDEN = {"this", "DeviceName", "DeviceIdentifier", "SubSysId", "hFocusWin
                 "hDeviceWindow", "ppReturnedDeviceInterface"}
 
 
+class FillCounter:
+    """Finds which 2D textures get data, by any way that Direct3D 9 has, and which are drawn.
+
+    Textures of the same format, size, levels, usage and pool are one group. Only the pixel shader's own
+    samplers count as drawn. A texture that is created and never filled was reserved, but never used.
+    """
+
+    def __init__(self, materials, prefix):
+        self.materials, self.prefix = materials, prefix  # shader -> materials
+        self.frame = 0
+        self.textures, self.surfaces, self.bound, self.targets = {}, {}, {}, {}
+        self.groups = defaultdict(list)
+        self.shaders, self.samplers, self.ps = {}, {}, 0
+        self.now, self.matched, self.name, self.dirty = (), "", "", True
+        self.bindings = Counter()  # (material, sampler, group) -> draws
+        self.material_draws = Counter()
+        self.unknown = Counter()
+
+    def fill(self, texture, way, level=0, source=None):
+        if texture is None:
+            return
+        # Before a texture was written, copying it moves nothing of use
+        if source is not None and not source["fills"]:
+            way += " from an empty one"
+            texture["empty"] += 1
+        else:
+            texture["fills"].append(self.frame)
+        texture["ways"][way] += 1
+        texture["filled levels"].add(level)
+
+    def create(self, args, result):
+        if result != D3D_OK:
+            return
+        group = (format_name(args["Format"]).strip("'"), args["Width"], args["Height"], args["Levels"],
+                 flag_names(args["Usage"], USAGES), POOLS[args["Pool"]])
+        texture = {"group": group, "created": self.frame, "released": None, "fills": [], "empty": 0,
+                   "ways": Counter(), "filled levels": set(), "draws": 0, "material draws": 0,
+                   "first draw": None, "last draw": None, "frames": 0, "materials": Counter()}
+        self.textures[args["ppTexture"][0]] = texture
+        self.groups[group].append(texture)
+
+    def draw(self):
+        if self.dirty:
+            found = [(i, self.bound.get(i)) for i in self.samplers.get(self.ps, ())]
+            self.now = [(i, texture) for i, texture in found if texture]
+            names = [m for m in self.materials.get(self.ps, ()) if m.startswith(self.prefix)]
+            self.matched = "+".join(sorted(names))
+            self.name = "+".join(sorted(self.materials.get(self.ps, ()))) or "not in dump"
+            self.dirty = False
+        for _index, texture in self.now:
+            texture["draws"] += 1
+            texture["materials"][self.name] += 1
+            if texture["last draw"] != self.frame:
+                texture["frames"] += 1
+            if texture["first draw"] is None:
+                texture["first draw"] = self.frame
+            texture["last draw"] = self.frame
+        if self.matched:
+            self.material_draws[self.matched] += 1
+            for index, texture in self.now:
+                texture["material draws"] += 1
+                self.bindings[self.matched, index, texture["group"]] += 1
+
+    def surface(self, pointer):
+        """The texture and the level that a surface belongs to, or nothing if it belongs to none."""
+        return self.surfaces.get(pointer, (None, 0))
+
+    def lock(self, args, texture, level):
+        if not args["Flags"] & 0x10:  # D3DLOCK_READONLY
+            self.fill(texture, "lock", level)
+
+    def call(self, function, arguments, result):
+        name = function.rsplit(":", 1)[-1]
+        if name.startswith("Draw"):
+            self.draw()
+            return
+        if name in ("Present", "PresentEx"):
+            self.frame += 1
+            return
+        if name not in self.WANTED:
+            return
+        args = dict(arguments)
+        try:
+            self.other(name, function, args, result)
+        except (KeyError, IndexError, TypeError) as error:
+            self.unknown[name, type(error).__name__] += 1
+
+    WANTED = frozenset(("CreateTexture", "CreatePixelShader", "SetPixelShader", "SetTexture", "Release",
+                        "GetSurfaceLevel", "UpdateTexture", "UpdateSurface", "StretchRect", "ColorFill",
+                        "GetRenderTargetData", "GetFrontBufferData", "SetRenderTarget", "LockRect", "Clear",
+                        "Reset", "ResetEx", "CreateRenderTarget", "CreateDepthStencilSurface",
+                        "CreateOffscreenPlainSurface"))
+
+    def other(self, name, function, args, result):
+        if name == "SetTexture":
+            texture = self.textures.get(args["pTexture"]) if args["pTexture"] else None
+            self.bound[args["Stage"]], self.dirty = texture, True
+        elif name == "SetPixelShader":
+            self.ps, self.dirty = self.shaders.get(args["pShader"], 0) if args["pShader"] else 0, True
+        elif name == "Release":
+            if result == 0:
+                self.surfaces.pop(args["this"], None)
+                texture = self.textures.pop(args["this"], None)
+                if texture:
+                    texture["released"] = self.frame
+        elif result != D3D_OK:
+            self.unknown[name, "failed"] += 1
+        elif name == "CreateTexture":
+            self.create(args, result)
+        elif name == "CreatePixelShader":
+            code = args["pFunction"]
+            shader = f"ps_{hashlib.sha1(code).hexdigest()[:16]}"
+            self.shaders[args["ppShader"][0]] = shader
+            self.samplers[shader] = tuple(shader_facts(code)[0])
+        elif name == "GetSurfaceLevel":
+            self.surfaces[args["ppSurfaceLevel"][0]] = (self.textures.get(args["this"]), args["Level"])
+        elif name in ("CreateRenderTarget", "CreateDepthStencilSurface", "CreateOffscreenPlainSurface"):
+            self.surfaces.pop(args["ppSurface"][0], None)  # the address may have been one of a texture
+        elif name == "UpdateTexture":
+            self.fill(self.textures.get(args["pDestinationTexture"]), name, "all",
+                      self.textures.get(args["pSourceTexture"]))
+        elif name in ("UpdateSurface", "StretchRect"):
+            pointer = args["pDestinationSurface" if name == "UpdateSurface" else "pDestSurface"]
+            self.fill(self.surface(pointer)[0], name, self.surface(pointer)[1])
+        elif name == "ColorFill":
+            self.fill(self.surface(args["pSurface"])[0], name, self.surface(args["pSurface"])[1])
+        elif name in ("GetRenderTargetData", "GetFrontBufferData"):
+            self.fill(self.surface(args["pDestSurface"])[0], name, self.surface(args["pDestSurface"])[1])
+        elif name == "SetRenderTarget":
+            texture, level = self.surface(args["pRenderTarget"]) if args["pRenderTarget"] else (None, 0)
+            self.fill(texture, "render target", level)
+        elif name == "LockRect" and "Surface9" in function:
+            self.lock(args, *self.surface(args["this"]))
+        elif name == "LockRect" and "FaceType" not in args:
+            self.lock(args, self.textures.get(args["this"]), args["Level"])
+        elif name in ("Reset", "ResetEx"):
+            self.bound, self.ps, self.dirty = {}, 0, True
+
+    def describe(self, group):
+        textures = self.groups[group]
+        filled = [t for t in textures if t["fills"]]
+        drawn = [t for t in textures if t["draws"]]
+        ways = sum((t["ways"] for t in textures), Counter())
+        times = Counter(len(t["fills"]) for t in filled)
+        waits = sorted(t["first draw"] - t["fills"][0] for t in filled if t["draws"])
+        span = lambda values: f"{min(values)}-{max(values)}" if values else "-"  # noqa: E731
+        return {
+            "group": f"{group[0]} {group[1]}x{group[2]}, {group[3]} levels, usage {group[4]}, {group[5]}",
+            "created": len(textures), "created in frames": span([t["created"] for t in textures]),
+            "released": sum(t["released"] is not None for t in textures),
+            "filled": len(filled), "fills per texture": {str(k): v for k, v in sorted(times.items())},
+            "filled in frames": span([f for t in filled for f in t["fills"]]),
+            "ways": dict(ways), "drawn": len(drawn), "drawn without data": sum(not t["fills"] for t in drawn),
+            "drawn in frames": span([f for t in drawn for f in (t["first draw"], t["last draw"])]),
+            "samples in draws": sum(t["draws"] for t in textures),
+            "of them by the material": sum(t["material draws"] for t in textures),
+            "frames from data to draw": span(waits),
+        }
+
+
+def fills(options):
+    materials = defaultdict(set)
+    if options.manifest.exists():
+        for effect in json.loads(options.manifest.read_text())["effects"]:
+            for item in effect["passes"]:
+                if item.get("ps"):
+                    materials[item["ps"].rsplit(".", 1)[0]].add(effect["material"])
+    counter = FillCounter(materials, options.material)
+    start = time.time()
+    number = 0
+    for number, _thread, function, arguments, result, _flags in read_calls(sys.stdin.buffer):
+        counter.call(function, arguments, result)
+    print(f"{number} calls, {counter.frame} frames, {time.time() - start:.0f} s")
+    print(f"\n== 2D textures of {options.format} with {options.levels} levels ==")
+    for group in sorted(counter.groups, key=lambda g: (g[5], g[4], -g[1] * g[2])):
+        if group[0] == options.format and group[3] == options.levels:
+            print(json.dumps(counter.describe(group)))
+            filled = [t for t in counter.groups[group] if t["fills"]]
+            for texture in filled if group[5] == "DEFAULT" and len(filled) <= options.each else ():
+                print(f"    data in frames {texture['fills']}, drawn in {texture['frames']} frames, "
+                      f"{texture['first draw']}-{texture['last draw']}, by {dict(texture['materials'])}")
+    print(f"\n== Draws of materials that start with {options.material} ==")
+    for material, amount in counter.material_draws.most_common():
+        print(f"{amount:10} {material}")
+    for (material, index, group), amount in sorted(counter.bindings.items(), key=str):
+        print(f"{amount:10} {material} s{index}: {group[0]} {group[1]}x{group[2]}, {group[3]} levels")
+    print(f"\nnot counted: {dict(counter.unknown)}")
+
+
 def query_value(value):
     """Return an argument without what identifies the machine, as something that can be a key."""
     if isinstance(value, dict):
@@ -1851,6 +2043,14 @@ def main():
     item = commands.add_parser("merge", help="count draws that one indirect draw could replace")
     item.add_argument("--first-call", type=int, default=0, help="count from the frame after this call on")
     item.set_defaults(run=merge)
+    item = commands.add_parser("fills", help="count which textures ever get data, and which are drawn")
+    item.add_argument("--format", default="DXT5")
+    item.add_argument("--levels", type=int, default=4, help="the character atlases have 4")
+    item.add_argument("--each", type=int, default=0, metavar="N",
+                      help="also list each filled texture of the groups with at most N of them")
+    item.add_argument("--material", default="Atlas", help="start of the names of materials to list")
+    item.add_argument("--manifest", type=Path, default=Path("swtor_shader_dump/manifest.json"))
+    item.set_defaults(run=fills)
     item = commands.add_parser("queries", help="print what the game asks about the graphics card")
     item.set_defaults(run=queries)
     item = commands.add_parser("compare", help="print what only the second capture has")

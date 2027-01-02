@@ -71,7 +71,8 @@ KEEP_AWAKE = 0x80000003  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUI
 MIB = 1 << 20
 
 MODELS = {"heap": "", "buffer": "; swvk.enableDescriptorHeap = False",
-          "legacy": "; swvk.enableDescriptorHeap = False; swvk.enableDescriptorBuffer = False"}
+          "legacy": "; swvk.enableDescriptorHeap = False; swvk.enableDescriptorBuffer = False",
+          "dlaa": "; d3d9.dlaa = True"}
 # Parts of the captures. The first has a loading screen at 1700 to 1849. The second has 3,400 to 4,900 draws per frame
 # from 1200 on, three times as many as the first, and its first three Resets are in 2470, 2786 and 3050.
 RANGES = {"swtor": {"world": ((1000, 1699), (1850, 4933)), "loading": ((1, 999), (1700, 1849))},
@@ -472,8 +473,9 @@ def run_once(options, tools, name, label, gate, nvml):
     for old in options.work.glob(f"out/{label}.*"):
         old.unlink()
     dll = {"microsoft": Path(os.environ["SystemRoot"]) / "System32" / "d3d9.dll", "dxvk": options.dxvk}.get(name, options.dll)
-    environment = os.environ | {
+    environment = replay.own_environment() | {
         "VK_LOADER_LAYERS_DISABLE": "~implicit~", "SWVK_FORCE_WINDOWED": "1", "SWVK_NO_DIALOGS": "1",
+        "SWVK_LOG_PATH": str(folder),
         "SWVK_CONFIG": replay.APPLICATION_FILTERS + MODELS.get(name, ""),
         "SWVK_SHADER_CACHE_PATH": str(cache), "DXVK_SHADER_CACHE_PATH": str(cache),
         "__GL_SHADER_DISK_CACHE_PATH": str(driver),

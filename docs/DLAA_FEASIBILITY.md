@@ -57,6 +57,10 @@ file only.
 
 **Just before the first draw with transformed vertices (`XYZRHW`) that follows the depth `StretchRect`.** At that point:
 
+**Corrected 2026-12-28 (stage 1):** not with bloom, which this capture does not have. There the first such draw copies the scene to a second texture of the screen's size, and
+transparent objects and particles of the scene follow it. Draws to such a texture have to be passed over. Without multisampling there is no depth `StretchRect`; the clear of color
+alone before the base pass takes its place. The full rule and its hit rate in all captures are in `docs/DLAA_HANDOFF.md`, "Stage 1".
+
 - `T4` has the finished scene, single-sampled, `A8R8G8B8`, full size;
 - `S9` has the depth, single-sampled, `D24S8`, full size;
 - nothing of the interface has been drawn.
@@ -72,7 +76,7 @@ file only.
   DLAA is safe. Depth of field blurs neighbors and also belongs after DLAA, which this point gives.
 - There is no HDR target. DLAA gets LDR color: do not set the `IsHDR` flag.
 - Bloom of the whole picture was not drawn, apart from `BloomComposite` in the first 8 frames. Another graphics option might turn
-  it on.
+  it on. **Corrected 2026-12-28 (stage 1):** it does (`EnableBloom`), see above.
 - Write only RGB back to `T4`. The depth of field shader reads an alpha channel.
 - Step 13 copies the graded picture for a use that was not seen. It runs after DLAA and is not affected.
 
@@ -106,7 +110,7 @@ world-view-projection matrix wherever it was checked.
 | Vertical field of view, aspect | 50.0 degrees, **2.400** (the screen is 2.389) | the same |
 | `clip.z / clip.w` | 0.80002 - 0.0180 / w | 1.0000 - 0.0020 / w |
 | Depth range used | **0 to 0.8** | 0.8 to 1 in practice |
-| Position | moves | always (0, -400, 0) |
+| Position | moves | always (0, -400, 0). **Corrected 2026-12-28 (stage 1):** (0, -100, 0) in four of the six captures, constant in each |
 | Reversed depth, off-center | no, no | no, no |
 
 - The world is right-handed; `clip.w` is the distance in front of the camera.
@@ -122,7 +126,7 @@ world-view-projection matrix wherever it was checked.
 - The rotation of the sky camera equals that of the world camera (largest difference 0.0000002).
 - **Over time**, the projection is constant in all 4,184 frames with a world, from frame 750 on. In frames 2400 to 2519 the camera
   moves at most 0.040 units per frame, with a median change of speed of 0.0009.
-- Normal play turns up to 15.5 degrees per frame. The one cut, frame 1753, moves 83 units and turns 173 degrees, so a
+- Normal play turns up to 15.5 degrees per frame (**Corrected 2026-12-28 (stage 1):** up to 30.1 in the second capture). The one cut, frame 1753, moves 83 units and turns 173 degrees, so a
   reset is easy to detect.
 - Storing `clipToPrevClip` as 32-bit floats costs at most 0.0002 pixels, if it is calculated with doubles.
 
@@ -254,7 +258,8 @@ This leaves the game's own passes alone, and the median frame has about 12 such 
 2. **The player is the part that needs object motion.** The first level will look bad exactly there.
 3. **Frames without a camera:** loading screens (frames 700 to 749, for example). Skip DLAA, and reset it at the next world frame.
 4. **Changes of camera:** character screen (20 degrees), cuts. Reset on a new projection or a large jump.
-5. **Particles after the DLAA point** in 5 frames with depth of field. They must be drawn without jitter.
+5. **Particles after the DLAA point** in 5 frames with depth of field. They must be drawn without jitter. **Corrected 2026-12-28 (stage 1):** in nearly every frame with depth of field
+   of the other captures, 4,933 frames in all, for example on the character screen.
 6. **Small copies of textures** are replaced by large ones while playing. A new texture changes the key, so leave textures out of
    the key if geometry alone gives one candidate.
 7. The game sets a mip bias of -0.75 on one sampler. With jitter it may shimmer or may help; to be tried.
@@ -285,7 +290,7 @@ Reflex are wanted later. Our vectors, jitter and DLAA point would stay the same.
 This is a summary of `LICENSE.txt` (14 March 2024) in `NVIDIA/DLSS`, not legal advice.
 
 - The SDK may be distributed in object form inside an application with "material additional functionality", not on its own (1c, 2a, 4b).
-- It must not be used in a way that makes it subject to an open source license (4e). **This project is MIT, so keep the SDK's files out of the repository**
+- It must not be used in a way that makes it subject to an open source license (4e). **This project is under the zlib license (corrected 2026-12-28), so keep the SDK's files out of the repository**
   and out of its license: let the user point the build at the SDK and supply `nvngx_dlss.dll`.
 - Only for systems with NVIDIA GPUs (supplement 1). It has to be optional at run time.
 - An application with it must credit it and show NVIDIA's marks (supplement 7.1b), and NVIDIA must be told before a commercial
@@ -313,6 +318,9 @@ Effort is relative: S is a change in one place, M a new component, L several com
 - Stop and think again after stage 3: if static scenes do not look clearly better than 4x MSAA with sample shading, stage 4 is not worth it.
 
 ## What is still open
+
+**Answered 2026-12-28, except for the second point: `docs/DLAA_HANDOFF.md`, "Stage 1".** In short: the point holds in every frame with a scene of all six captures with the corrected rule, the
+limit of 0.8 and the sky camera are right everywhere, no pass reads the scene's color before the point, and nothing with wind is drawn. Whether the map was open in a capture is not known.
 
 **From `swtor.1.trace`** (the same method works; `extract.py` first needs handling of `Reset`):
 

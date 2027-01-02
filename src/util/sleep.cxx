@@ -14,11 +14,22 @@
 
 #include <com/include.hxx>
 #include <log/log.hxx>
+#include <timeapi.h>
 #include <util/library.hxx>
 #include <util/sleep.hxx>
 #include <util/time.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
+
+FineTimer::FineTimer(uint32t period) noexcept
+    : m_period(period != 0U && ::timeBeginPeriod(period) == TIMERR_NOERROR ? period : 0U) {
+}
+
+FineTimer::~FineTimer() {
+  if (m_period != 0U) {
+    ::timeEndPeriod(m_period);
+  }
+}
 
 auto Sleep::instance() -> Sleep& {
   static Sleep sleeper;

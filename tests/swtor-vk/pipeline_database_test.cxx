@@ -6,6 +6,7 @@
 
 #include <core/config>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -21,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <com/include.hxx>
@@ -472,6 +474,105 @@ void checkSeed(test::Checker& checker, const Folder& folder) {
                 "a seed can come after the shaders");
 }
 
+/// @returns A pipeline of @ref makePipeline for targets with one sample
+auto makeSinglePipeline(uint32t number) -> SwvkKnownPipeline {
+  SwvkKnownPipeline result = makePipeline(number);
+  result.state.ms          = SwvkMsInfo(VK_SAMPLE_COUNT_1_BIT, ~0U, VK_FALSE);
+  return result;
+}
+
+/// @brief Takes everything that is available, and checks the number of samples
+auto takeAllWith(test::Checker& checker, SwvkPipelineDatabase& database, VkSampleCountFlags samples)
+  -> dakt::vector<uint32t> {
+  dakt::vector<uint32t> result;
+
+  while (const auto Next = database.takeNext()) {
+    const uint32t Number = Next->state.sc.specConstants[0U];
+    checker.check(Next->eq(samples == VK_SAMPLE_COUNT_1_BIT ? makeSinglePipeline(Number)
+                                                            : makePipeline(Number)),
+                  "nothing but the samples is different");
+    result.push_back(Number);
+  }
+
+  return result;
+}
+
+void checkSingleSampled(test::Checker& checker, const Folder& folder) {
+  constexpr uint32t  kStored  = 3U;
+  constexpr uint32t  kSeeded  = 5U;
+  constexpr auto     kSingle  = VK_SAMPLE_COUNT_1_BIT;
+  constexpr auto     kFour    = VK_SAMPLE_COUNT_4_BIT;
+  const dakt::string Path     = folder.file("single");
+  SwvkKnownPipeline  coverage = makePipeline(2U);
+  coverage.state.ms           = SwvkMsInfo(VK_SAMPLE_COUNT_4_BIT, ~0U, VK_TRUE);
+
+  // 0 to 2 with four samples, 1 with one sample as well
+  {
+    SwvkPipelineDatabase database(Path);
+
+    for (uint32t i = 0U; i < kStored; i++) {
+      database.addUse(makePipeline(i));
+    }
+
+    database.addUse(makeSinglePipeline(1U));
+    database.addUse(coverage);
+    checker.check(database.save(), "a session with multisampling");
+  }
+
+  const dakt::array Seed = {makeSinglePipeline(0U), makePipeline(3U), makePipeline(4U)};
+
+  {
+    SwvkPipelineDatabase database(Path);
+    checker.check(database.setSingleSampled(true) == 0U && database.setSingleSampled(true) == 0U,
+                  "there is no shader yet");
+    database.addSeed(Seed);
+    addShaders(database, kSeeded);
+    checker.check(takeAllWith(checker, database, kSingle)
+                    == dakt::vector<uint32t>{0U, 1U, 2U, 3U, 4U},
+                  "the file and the list, each one once and in the same order");
+
+    database.addUse(makeSinglePipeline(2U));
+    checker.check(database.save(), "a session with one sample");
+  }
+
+  {
+    SwvkPipelineDatabase database(Path);
+    addShaders(database, kSeeded);
+    dakt::vector<SwvkKnownPipeline> stored;
+
+    while (auto next = database.takeNext()) {
+      stored.push_back(dakt::move(*next));
+    }
+
+    const dakt::array Expected = {makePipeline(0U),
+                                  makePipeline(1U),
+                                  makePipeline(2U),
+                                  makeSinglePipeline(1U),
+                                  coverage,
+                                  makeSinglePipeline(2U)};
+    checker.check(dakt::ranges::equal(
+                    stored, Expected, [](const auto& a, const auto& b) -> bool { return a.eq(b); }),
+                  "the file still has the old ones, and what was drawn");
+  }
+
+  // It can change at any time
+  SwvkPipelineDatabase database{dakt::string()};
+  const dakt::array    Changing = {makePipeline(0U), makePipeline(1U), makePipeline(2U)};
+  database.addSeed(Changing);
+  addShaders(database, kStored);
+
+  const auto First = database.takeNext();
+  checker.check(First && First->eq(makePipeline(0U)), "one is taken before");
+  checker.check(database.setSingleSampled(true) == Changing.size(), "all become available");
+  checker.check(takeAllWith(checker, database, kSingle) == dakt::vector<uint32t>{0U, 1U, 2U},
+                "also the one that was taken");
+  checker.check(database.setSingleSampled(false) == Changing.size(), "and back");
+  checker.check(takeAllWith(checker, database, kFour) == dakt::vector<uint32t>{1U, 2U},
+                "only what was not taken like that");
+  checker.check(database.setSingleSampled(true) == Changing.size() && !database.takeNext(),
+                "in the end there is nothing left");
+}
+
 void checkText(test::Checker& checker) {
   const auto Parse = [](dakt::string_view text) -> dakt::vector<SwvkKnownPipeline> {
     return SwvkPipelineDatabase::parseText(text);
@@ -663,6 +764,7 @@ auto run() -> int {
   checkMissingShaders(checker, Files);
   checkOldVersion(checker, Files);
   checkSeed(checker, Files);
+  checkSingleSampled(checker, Files);
   checkText(checker);
   checkErrors(checker, Files);
   checkConcurrency(checker, Files);

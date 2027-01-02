@@ -124,6 +124,48 @@ void checkCase(test::Checker&     checker,
                 "a resolve attachment");
 }
 
+/// @brief Copies color and depth that only the application believes to be multisampled
+void checkSingleSampled(test::Checker& checker) {
+  const DeviceSetup Setup(
+    fake::createDevice({.config = "d3d9.reproducibleCommandStream = True; d3d9.dlaa = True; "
+                                  "d3d9.dlaaEvaluate = False"}));
+  const Canvas Canvas(Setup);
+
+  const auto   CountCopies = []() -> usize {
+    usize copies = 0U;
+
+    for (const auto& pool : cmd::state().pools) {
+      for (const auto& buffer : pool->buffers) {
+        copies += static_cast<usize>(
+          dakt::ranges::count_if(buffer->commands, [](const dakt::string& line) -> bool {
+            return line.starts_with("CopyImage2");
+          }));
+      }
+    }
+
+    return copies;
+  };
+
+  const auto Check = [&](const Com<IDirect3DSurface9>& source,
+                         const Com<IDirect3DSurface9>& target,
+                         dakt::string_view             name) -> void {
+    Setup->synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
+    fake::state().passes.clear();
+    const usize Before = CountCopies();
+    checker.check(Canvas->StretchRect(source.ptr(), nullptr, target.ptr(), nullptr, D3DTEXF_NONE)
+                    == D3D_OK,
+                  name);
+    Setup->synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
+    checker.check(CountCopies() == Before + 1U && fake::state().passes.empty(),
+                  "a copy without a render pass");
+  };
+
+  Check(Canvas.createTarget(D3DMULTISAMPLE_4_SAMPLES), Canvas.createTarget(), "color");
+  Check(Canvas.createDepth(test::draw::kSize, D3DMULTISAMPLE_4_SAMPLES),
+        Canvas.createDepth(),
+        "depth and stencil");
+}
+
 auto run() -> int {
   using util::functionCast;
 
@@ -137,12 +179,18 @@ auto run() -> int {
   }));
   fake::install();
 
-  const DeviceSetup Setup(fake::createDevice({.config = "d3d9.reproducibleCommandStream = True"}));
-  const Canvas      Target(Setup);
+  // The fake driver has one state for all devices
+  {
+    const DeviceSetup Setup(
+      fake::createDevice({.config = "d3d9.reproducibleCommandStream = True"}));
+    const Canvas Target(Setup);
 
-  for (const Case& expected : kCases) {
-    checkCase(checker, Setup, Target, expected);
+    for (const Case& expected : kCases) {
+      checkCase(checker, Setup, Target, expected);
+    }
   }
+
+  checkSingleSampled(checker);
 
   return checker.exitCode();
 }

@@ -8,12 +8,47 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 #include <config/config.hxx>
+#include <log/log.hxx>
 #include <swtor-vk/options.hxx>
+#include <util/string.hxx>
 #include <vulkan/loader.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
+
+namespace {
+
+auto readDlaaPreset(const Config& config) -> SwvkNgxPreset {
+  const dakt::string Value =
+    str::toLower(config.getOption<dakt::string>("swvk.dlaaPreset", "default"));
+
+  for (const SwvkNgxPreset Preset : {SwvkNgxPreset::kDefault,
+                                     SwvkNgxPreset::kJ,
+                                     SwvkNgxPreset::kK,
+                                     SwvkNgxPreset::kL,
+                                     SwvkNgxPreset::kM}) {
+    if (Value == str::toLower(dakt::string(presetName(Preset)))) {
+      return Preset;
+    }
+  }
+
+  Logger::warn(str::format("Unknown value of swvk.dlaaPreset, using the default: ", Value));
+  return SwvkNgxPreset::kDefault;
+}
+
+} // namespace
+
+auto presetName(SwvkNgxPreset preset) noexcept -> dakt::string_view {
+  switch (preset) {
+    case SwvkNgxPreset::kJ: return "J";
+    case SwvkNgxPreset::kK: return "K";
+    case SwvkNgxPreset::kL: return "L";
+    case SwvkNgxPreset::kM: return "M";
+    default               : return "default";
+  }
+}
 
 SwvkOptions::SwvkOptions(const Config& config)
     : enableDebugUtils(config.getOption<bool>("swvk.enableDebugUtils", false))
@@ -35,6 +70,7 @@ SwvkOptions::SwvkOptions(const Config& config)
     , hideIntegratedGraphics(config.getOption<bool>("swvk.hideIntegratedGraphics", false))
     , zeroMappedMemory(config.getOption<bool>("swvk.zeroMappedMemory", false))
     , allowFse(config.getOption<bool>("swvk.allowFse", false))
+    , timerPeriod(dakt::max(config.getOption<int32t>("swvk.timerPeriod", 0), 0))
     , tilerMode(config.getOption<Tristate>("swvk.tilerMode", Tristate::kAuto))
     , lowerSinCos(config.getOption<Tristate>("swvk.lowerSinCos", Tristate::kAuto))
     , enableImplicitResolves(config.getOption<bool>("swvk.enableImplicitResolves", true))
@@ -44,7 +80,10 @@ SwvkOptions::SwvkOptions(const Config& config)
     , enableDescriptorUpdateTemplates(
         config.getOption<bool>("swvk.enableDescriptorUpdateTemplates", false))
     , zeroShaderScratchMemory(config.getOption<bool>("swvk.zeroShaderScratchMemory", false))
-    , deviceFilter(config.getOption<dakt::string>("swvk.deviceFilter", "")) {
+    , deviceFilter(config.getOption<dakt::string>("swvk.deviceFilter", ""))
+    , enableNgx(config.getOption<Tristate>("d3d9.dlaa", Tristate::kAuto))
+    , ngxPath(config.getOption<dakt::string>("swvk.ngxPath", ""))
+    , dlaaPreset(readDlaaPreset(config)) {
   // The budget is given in MiB; a negative value means no budget
   constexpr uint32t kMibShift = 20U;
 

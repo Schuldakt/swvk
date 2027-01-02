@@ -12,15 +12,17 @@
 #include <mutex>
 #include <utility>
 
+#include <intrin.h>
 #include <log/log.hxx>
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/cmdlist.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
-#include <swtor-vk/hang.hxx>
 #include <swtor-vk/limits.hxx>
 #include <swtor-vk/presenter.hxx>
 #include <swtor-vk/queue.hxx>
+#include <swtor-vk/stall_sampler.hxx>
 #include <util/env.hxx>
 #include <util/error.hxx>
 #include <util/string.hxx>
@@ -34,7 +36,6 @@ DAKTLIB_BEGIN_NAMESPACE_SWVK
 
 SwvkSubmissionQueue::SwvkSubmissionQueue(SwvkDevice* device, SwvkQueueCallback callback)
     : m_device(device)
-    , m_checkpoints(device->getCheckpointBuffer())
     , m_callback(dakt::move(callback)) {
   createSemaphores();
 
@@ -188,8 +189,23 @@ void SwvkSubmissionQueue::submitEntry(SwvkSubmitEntry& entry) {
     entry.status    = entry.cmdList->submit(m_semaphores, m_timelines);
     entry.timelines = m_timelines;
   } else {
-    entry.status           = entry.presenter->presentImage(entry.frameId);
-    entry.record.presented = SwvkFrameLog::now();
+    SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics();
+
+    if (pDiagnostics != nullptr) [[unlikely]] {
+      pDiagnostics->stalls().begin(SwvkStallPlace::kPresent, entry.frameId, __rdtsc());
+    }
+
+    entry.status = entry.presenter->presentImage(entry.frameId);
+
+    if (pDiagnostics != nullptr) [[unlikely]] {
+      pDiagnostics->stalls().end(SwvkStallPlace::kPresent);
+    }
+
+    const PresenterCallTimes& times = entry.presenter->lastCallTimes();
+    entry.record.presented          = SwvkFrameLog::now();
+    entry.record.presentCall        = times.present;
+    entry.record.presentFence       = times.fence;
+    entry.record.presentAcquire     = times.acquire;
   }
 
   unlockDeviceQueue();
@@ -208,8 +224,8 @@ void SwvkSubmissionQueue::submitEntry(SwvkSubmitEntry& entry) {
   if (entry.status != VK_ERROR_DEVICE_LOST) {
     // A part of the command list may have been submitted. Its semaphore values cannot be used.
     waitForDevice();
-  } else if (m_checkpoints != nullptr) {
-    m_checkpoints->printHangInfo();
+  } else {
+    m_device->logDeviceLoss();
   }
 }
 
@@ -229,11 +245,13 @@ void SwvkSubmissionQueue::submitCmdLists() {
       // texture. An image that is not finished cannot be shown any earlier, so wait here instead,
       // unless there is something else to do. Then the GPU must not run dry.
       if (!m_stopped && m_submit_queue.front().presenter != nullptr) {
-        m_is_present_held = true;
+        const int64t Start = SwvkFrameLog::now();
+        m_is_present_held  = true;
         m_append_cond.wait(lock, [this] -> bool {
           return m_stopped || m_submit_queue.size() > 1U || m_finish_queue.empty();
         });
-        m_is_present_held = false;
+        m_is_present_held                         = false;
+        m_submit_queue.front().record.presentHeld = SwvkFrameLog::now() - Start;
       }
 
       if (m_stopped) {
@@ -313,8 +331,8 @@ void SwvkSubmissionQueue::waitForEntry(const SwvkSubmitEntry& entry, uint64t tim
 
   if (status != VK_ERROR_DEVICE_LOST) {
     waitForDevice();
-  } else if (m_checkpoints != nullptr) {
-    m_checkpoints->printHangInfo();
+  } else {
+    m_device->logDeviceLoss();
   }
 }
 
@@ -331,6 +349,11 @@ void SwvkSubmissionQueue::finishFrame(SwvkSubmitEntry& entry) {
 
   entry.record.completed = SwvkFrameLog::now();
   m_device->frameLog().finishFrame(entry.record);
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->finishFrame(entry.record);
+  }
 }
 
 void SwvkSubmissionQueue::finishCmdLists() {

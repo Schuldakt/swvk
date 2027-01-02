@@ -40,7 +40,7 @@ auto withOption(const dakt::string& key, const dakt::string& value) -> D3D9Optio
 void checkDefaults(test::Checker& checker) {
   constexpr uint32t kDefaultMemory      = 4'096U;
   constexpr uint32t kDefaultShaderModel = 3U;
-  constexpr int32t  kDefaultAnisotropy  = 16;
+  constexpr float   kDefaultDlaaBias    = -0.5F;
 
   const D3D9Options Options(nullptr, Config());
 
@@ -50,12 +50,14 @@ void checkDefaults(test::Checker& checker) {
   checker.check(Options.hideIntelGpu, "Intel GPUs are hidden");
   checker.check(Options.maxFrameLatency == 0 && Options.maxFrameRate == 0, "frame limits");
   checker.check(Options.presentInterval == -1, "overrides");
-  checker.check(Options.samplerAnisotropy == kDefaultAnisotropy, "anisotropic filtering");
+  checker.check(Options.samplerAnisotropy == 0, "the game chooses the anisotropic filtering");
   checker.check(Options.shaderModel == kDefaultShaderModel, "shader model");
   checker.check(Options.maxAvailableMemory == kDefaultMemory, "available memory");
   checker.check(Options.forceRefreshRate == 0U && Options.samplerLodBias == 0.0F, "numbers");
   checker.check(Options.anisotropyLodBias == 0.0F, "no bias without an adapter");
+  checker.check(Options.dlaaLodBias == kDefaultDlaaBias, "the bias for DLAA");
   checker.check(Options.deviceLocalConstantBuffers == Tristate::kAuto, "constant buffers");
+  checker.check(Options.dlaa == Tristate::kAuto, "the DLL decides whether there is DLAA");
   checker.check(Options.d3d9FloatEmulation == D3D9FloatEmulation::kEnabled && !Options.useFp16,
                 "float emulation without an adapter");
 
@@ -67,7 +69,8 @@ void checkDefaults(test::Checker& checker) {
                   && Options.adapterGroups
                   && Options.allowDirectBufferMapping
                   && Options.releaseBufferCopies
-                  && Options.countLosableResources,
+                  && Options.countLosableResources
+                  && Options.dlaaEvaluate,
                 "options that are on");
   checker.check(!Options.lenientClear
                   && !Options.deferSurfaceCreation
@@ -130,6 +133,7 @@ void checkSwitches(test::Checker& checker) {
    {      .name = "d3d9.reproducibleCommandStream", .member = &D3D9Options::reproducibleCommandStream},
    {               .name = "d3d9.extraFrontbuffer",          .member = &D3D9Options::extraFrontbuffer},
    {                        .name = "d3d9.useFP16",                   .member = &D3D9Options::useFp16},
+   {                   .name = "d3d9.dlaaEvaluate",              .member = &D3D9Options::dlaaEvaluate},
   });
 
   for (const Switch& entry : kSwitches) {
@@ -163,6 +167,15 @@ void checkNumbers(test::Checker& checker) {
   checker.check(withOption("d3d9.deviceLocalConstantBuffers", "True").deviceLocalConstantBuffers
                   == Tristate::kTrue,
                 "constant buffers");
+  checker.check(withOption("d3d9.dlaa", "True").dlaa
+                  == Tristate::kTrue
+                  && withOption("d3d9.dlaa", "False").dlaa
+                  == Tristate::kFalse
+                  && withOption("d3d9.dlaa", "Auto").dlaa
+                  == Tristate::kAuto
+                  && withOption("d3d9.dlaa", "?").dlaa
+                  == Tristate::kAuto,
+                "DLAA can be forced on or off");
 
   Config config;
   config.setOption("d3d9.maxFrameRate", "30");
@@ -186,6 +199,15 @@ void checkNumbers(test::Checker& checker) {
                   && withOption("d3d9.samplerLodBias", "3").samplerLodBias
                   == 1.0F,
                 "LOD bias is limited to -2 to 1");
+  checker.check(withOption("d3d9.dlaaLodBias", "0.0").dlaaLodBias
+                  == 0.0F
+                  && withOption("d3d9.dlaaLodBias", "-1").dlaaLodBias
+                  == -1.0F
+                  && withOption("d3d9.dlaaLodBias", "-3").dlaaLodBias
+                  == kMinBias
+                  && withOption("d3d9.dlaaLodBias", "3").dlaaLodBias
+                  == 1.0F,
+                "and so is the one for DLAA");
 }
 
 /// @returns The options for the first adapter of the fake driver

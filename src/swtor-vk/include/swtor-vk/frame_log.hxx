@@ -13,6 +13,7 @@
 #include <atomic>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
@@ -44,6 +45,10 @@ enum class SwvkFrameFlush : uint8t {
 inline constexpr usize kFrameWaitCount  = static_cast<usize>(SwvkFrameWait::kCount);
 inline constexpr usize kFrameFlushCount = static_cast<usize>(SwvkFrameFlush::kCount);
 
+/// Names of @ref SwvkFrameWait, in its order
+inline constexpr dakt::array<dakt::string_view, kFrameWaitCount> kFrameWaitNames = {
+ "backlog", "commands", "resource", "upload", "image", "latency", "submission", "creation"};
+
 /// @brief One frame
 ///
 /// Goes with the image from the thread that presents to the CS thread and through both threads of
@@ -68,15 +73,20 @@ struct SwvkFrameRecord {
     int64t  drawTime                               = 0; ///< In indexed draws
     int64t  clockProbe                             = 0; ///< For a fixed amount of arithmetic
     int64t  cacheProbe                             = 0; ///< For a fixed number of cache misses
-    int64t  kernelTime = 0;  ///< Of the thread so far, inside of the system
-    uint32t pageFaults = 0U; ///< Of the process so far
+    int64t  kernelTime    = 0;  ///< Of the thread so far, inside of the system
+    uint32t pageFaults    = 0U; ///< Of the process so far
 
     // The other threads
-    int64t  executed   = 0;  ///< The CS thread is done with the frame
-    uint64t csCycles   = 0U; ///< Its processor time so far
-    int64t  shaderWait = 0;  ///< Time it waited for shaders of draws
-    int64t  presented  = 0;  ///< The image was handed to the display
-    int64t  completed  = 0;  ///< The GPU is done with the frame
+    int64t  executed      = 0;  ///< The CS thread is done with the frame
+    uint64t csCycles      = 0U; ///< Its processor time so far
+    int64t  shaderWait    = 0;  ///< Time it waited for shaders of draws
+    int64t  presented     = 0;  ///< The image was handed to the display, and there is a next one
+    // Parts of the time between the CS thread and @ref presented
+    int64t presentHeld    = 0; ///< Our own wait until the GPU is done with the frame
+    int64t presentCall    = 0; ///< The call itself
+    int64t presentFence   = 0; ///< Until the driver is done with an earlier present
+    int64t presentAcquire = 0; ///< Until there is a next image
+    int64t completed      = 0; ///< The GPU is done with the frame
 };
 
 /// @brief Sums of the frames so far

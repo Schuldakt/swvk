@@ -784,7 +784,7 @@ So the water and garment draws of the second capture get 0 in all four channels.
 | Level | Back buffer and depth | FXAA | Seen in |
 | --- | --- | --- | --- |
 | Off, 0 | no samples | no | second capture, frames 5920 to 6875 (level inferred) |
-| Medium, 2 | no samples | yes | second capture, frames 5488 to 5919 (level inferred) |
+| Medium, 2 | no samples | yes | `swtor.AA.Medium.trace` from frame 1594 on (4,540 frames; 4 samples and FXAA before); second capture, frames 5488 to 5919 |
 | High, 3 | 4 samples | no | its own capture; the first capture; second capture up to frame 5487 |
 | Very High, 4 | 4 samples | yes | its own capture; second capture from frame 6876 on |
 

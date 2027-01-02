@@ -5,16 +5,21 @@ Direct3D 9 client, and what our DLL can do about it. Sources: `apitrace/swtor.tr
 3440x1440), `swtor_assets_dump/`, `swtor_shader_dump/` and the port's source. This file has only counts,
 sizes, formats and API values.
 
+**Updated 2026-12-29.** The owner confirmed that all captures in `apitrace/` were recorded with "Character Texture Atlasing" on
+High (`AtlasQuality = 0`). `swtor.Fleet.trace` and `swtor.Korriban.Fight.trace` were then checked for the large atlases, which the first
+capture never filled: the fleet uses them, for a few characters. See "The large atlases in the other captures" in section 1.
+
 "Measured" is counted from those sources. "Inferred" is a conclusion from them. "Public" is from the web.
 
 ## Answer in short
 
 - **Textures of the world are not reduced.** Every scene texture whose small copy was drawn also had its full version
   loaded, at the size of the file, with all its mips.
-- **Characters drawn through the texture atlas are reduced, by a lot.** The game made two sizes of atlas and used only
-  the small one: 512x256 for a body and 256x256 for a head. The large one, 4 times as wide and high, stayed empty.
-  The characters that do not use an atlas have heads of 1024x1024 and 2048x2048. This is the best candidate for the
-  difference in skin detail, and a choice of the game, not of Direct3D 9.
+- **Most characters drawn through the texture atlas are reduced, by a lot, even with "Character Texture Atlasing" on High.** The game
+  makes two sizes of atlas: 512x256 for a body and 256x256 for a head, and one 4 times as wide and high. There are 150 small sets and only
+  5 large ones. The large ones stayed empty in this capture and in the fight on Korriban. In the fleet, 4 bodies and 3 heads got one, and
+  about 1 % of the atlas draws used them. The characters that do not use an atlas have heads of 1024x1024 and 2048x2048. This is the best
+  candidate for the difference in skin detail, and a choice of the game, not of Direct3D 9.
 - **There is no anisotropic filtering.** Every material texture, normal and gloss maps included, is sampled trilinear. This is
   the best candidate for flat-looking floors and walls, and our DLL can change it today with one option.
 - **No answer of the DLL was found to hold the game back.** It never asks for the available texture memory, and it uses no
@@ -104,8 +109,44 @@ In frame 1 the game creates 930 `DXT5` textures with 4 levels. The sizes fall in
 - The atlas has 4 levels, not a full chain, so it shimmers more at a distance.
 - `Garment`, `SkinB`, `HairC` and `Eye` (93,933 draws) are drawn without an atlas, from frame 569 on. Inferred: this
   is the player's own character, or the few that the game treats as important.
-- Not known: whether the small size was chosen by the option "Character Texture Atlasing", by distance, or by the number of
-  characters. A public guide gives `Low` as the default of that option (section 6).
+- The option "Character Texture Atlasing" was on High. So it does not decide alone that a character gets the small size.
+
+#### The large atlases in the other captures
+
+Counted on 2026-12-29 with `analyze_trace.py fills`, which follows every way to write a texture (`UpdateTexture`, `UpdateSurface`,
+`StretchRect`, `ColorFill`, locks, render targets). For the first capture it gives the same numbers as the table above. All three captures
+were on High and create the same 930 textures in frame 1, all `DXT5` with 4 levels in `DEFAULT`.
+
+| Filled with data, of those created | First capture | `swtor.Korriban.Fight.trace` | `swtor.Fleet.trace` |
+| --- | --- | --- | --- |
+| Large body, diffuse and normal, 2048x1024 | 0 of 10 | 0 of 10 | **8 of 10** |
+| Large body, gloss, 1024x512 | 0 of 5 | 0 of 5 | **4 of 5** |
+| Large head, diffuse and normal, 1024x1024 | 0 of 10 | 0 of 10 | **6 of 10** |
+| Large head, gloss, 512x512 | 0 of 5 | 0 of 5 | **3 of 5** |
+| Small body, 512x256 / 256x128 | 14 of 300 / 7 of 150 | 42 / 21 | 258 / 129 |
+| Small head, 256x256 / 128x128 | 16 of 300 / 8 of 150 | 130 / 65 | 212 / 106 |
+| `AtlasBody` draws: large / small | 0 / 8,058 | 0 / 6,348 | 1,548 / 135,139 |
+| `AtlasHead` draws: large / small | 0 / 5,388 | 0 / 6,216 | 1,140 / 79,288 |
+
+- **Yes, the large atlases are used, but rarely.** In the fleet they hold 4 bodies and 3 heads, against 129 and 106 small ones: 1.1 % of the
+  draws of bodies and 1.4 % of those of heads.
+- **Each texture, large or small, is written once** and never again. The game locks a texture in `SYSTEMMEM` of the same size and copies it
+  with `UpdateTexture`. Nothing is rendered into an atlas.
+
+| Large set in the fleet | Data in frame | On the screen, `AtlasBody` or `AtlasHead` |
+| --- | --- | --- |
+| Body 1 | 1386 | 112 frames, 2204 to 2315 |
+| Body 2 | 1394 | 190 frames, 1394 to 2317 |
+| Body 3 | 1406 | 116 frames, 2202 to 2317 |
+| Body 4 | 3541 | never; only in the shadow map, 3541 to 3703 |
+| Head 1 | 1408 | 170 frames, 1408 to 2317 |
+| Head 2 | 1411 | 112 frames, 2204 to 2315 |
+| Head 3 | 1414 | 116 frames, 2202 to 2317 |
+
+- The frames suggest that bodies 1 to 3 and heads 2, 1 and 3 belong to three characters (inferred). They also stay in the shadow map while they are not drawn.
+- The large sets are not a fallback for a full pool: 129 of the 150 small bodies had been filled by the end, and the large ones were never all in use.
+- **Not known:** what makes the game give a character a large set, such as the group, the target or the distance, and what `AtlasQuality` 1 (Low) and 2
+  change. No capture has another value.
 
 ## 2. What the game asks, and what the port answers
 
@@ -231,7 +272,7 @@ Forum threads and Vulkk refused automated reading (HTTP 403). Lines marked (E) c
 | It has its own settings file, `client_settings_DX12.ini` | (E) the same |
 | A player reports being stuck on low settings with most options greyed out | (E) [feedback thread](https://forums.swtor.com/topic/946134-directx-12-feedback-thread/) |
 | Atlases were introduced to reduce draw calls per character; "maximum resolution" textures were not for normal play | BioWare at launch, quoted by [Kotaku](https://kotaku.com/why-most-of-star-wars-the-old-republics-hi-res-graphic-5875469) and [Shacknews](https://www.shacknews.com/article/71990/bioware-explains-why-swtors-hi-res-textures-vanished-at-launch) |
-| Option "Character Texture Atlasing", default `Low`; `AtlasQuality` and `TextureAnisotropy` in the settings file | (E) community guides and forum posts, not confirmed |
+| Option "Character Texture Atlasing", default `Low`; `AtlasQuality` and `TextureAnisotropy` in the settings file | (E) community guides and forum posts. The owner's file confirms the two keys, not the default (`SWTOR_SETTINGS.md`) |
 | `MinspecVramCutoffMB = 256`; lowering it helped one player and not one with a separate card | [Steam forum](https://steamcommunity.com/app/1286830/discussions/0/3824173205603013623) |
 
 **Nothing was found about** a different texture budget, anisotropy default, sRGB handling or shader tier in the DX12
@@ -242,8 +283,9 @@ without atlases or with large ones. That would explain "same files, more skin de
 
 ## 7. Levers, ranked
 
-First, two things to try **in the game's own options, without our DLL**: "Character Texture Atlasing" on High, and
-anisotropic filtering on. If the DX9 client then looks like the DX12 client, the question is settled.
+First, one thing to try **in the game's own options, without our DLL**: anisotropic filtering on, which was off in the first capture.
+"Character Texture Atlasing" is no lever in this direction: it was on High already, and most characters had small atlases. What is left to
+try is another value of `AtlasQuality`: 1 (Low in the menu), or 2, which the DX12 client has and the DX9 menu does not offer.
 
 ### What our DLL can do
 
@@ -259,7 +301,7 @@ The effects are expectations. None was rendered for this probe.
 
 ### What our DLL cannot do, or should not
 
-- **Larger atlases.** The game delivers 512x256 pixels, and the DLL has no other data. A larger texture would only be a
+- **Larger atlases.** For most characters the game delivers 512x256 pixels, and the DLL has no other data. A larger texture would only be a
   blurred copy. Only the game can change it.
 - **Memory answers.** The question is never asked. Reporting more has no expected effect.
 - **sRGB-correct sampling or lighting.** The game's ramps, light colors and grading tables are used in gamma space. Turning on
@@ -272,11 +314,11 @@ The effects are expectations. None was rendered for this probe.
 | Question | What is needed from the owner |
 | --- | --- |
 | Is it the settings? | The graphics lines of `client_settings.ini` and `client_settings_DX12.ini` from `%LOCALAPPDATA%\SWTOR\swtor\settings`: names with `Atlas`, `Texture`, `Anisotropy`, `Shader`, `Shadow`, `LOD`, `Vram`. Only those lines: such files can hold account and character names |
-| Does the DX9 client look the same with atlasing on High and anisotropic filtering on? | Screenshots from one spot, same character, camera, time of day and resolution, in three versions: DX9 as it is, DX9 with both options, DX12. PNG, without names in view. Three views: another player or NPC nearby, a floor at a flat angle, the face of the own character |
+| Does the DX9 client look the same with anisotropic filtering on? Atlasing is on High already | Screenshots from one spot, same character, camera, time of day and resolution, in three versions: DX9 without it, DX9 with it, DX12. PNG, without names in view. Three views: another player or NPC nearby, a floor at a flat angle, the face of the own character |
 | Does DX12 use atlases, and of which size? | A RenderDoc capture (or PIX, if RenderDoc does not work with the client) of one DX12 frame at that spot, with another humanoid character in view. It shows the texture sizes bound to the body and head draws |
 | Its anisotropy, LOD bias and sRGB formats | The same capture: samplers and view formats |
 | Its shaders, light passes and shadow size | The same capture |
-| When does the DX9 client use the large atlases? | A short DX9 trace with atlasing on High, standing next to several players. If the 2048x1024 textures get data, the option is what decides |
+| When does the DX9 client use the large atlases? | Partly answered: on High it does so for a few characters in the fleet (section 1). To find the rule, short DX9 traces on High with one change each: a group member, a target, a player close by. To find what the option does, the same spot with `AtlasQuality` 1 and 2 |
 
 A capture or trace holds game data and perhaps names, and a trace also the login token. Keep them on the
 owner's machine. If the game's terms or its protection forbid such tools on the live client, the settings and the screenshots
@@ -284,10 +326,16 @@ already answer the first two questions.
 
 ## Limits of this probe
 
-- One session and one set of options, which are not known from the trace.
+- One session and one set of options, except for the atlases (three captures). Of the options, "Character Texture Atlasing" is known to be High (owner);
+  the trace itself does not say it.
 - Draws are counted, not pixels. A share of draws is not a share of the screen.
 - How sharp the atlas really looks also depends on its layout, which was not compared with that of the single textures.
-- The second capture was not used.
+- The second capture (`swtor.1.trace`) was not used.
 
 The scripts are in `build-b2/texture_probe/`, which git ignores: `probe.py` (one pass over
 `apitrace pickle`), `index.py` (digests of the files), `match.py`, `an.py`, `an2.py`, `an3.py` and `shaders.py`.
+The count of the atlases can be repeated with a script of the repository:
+
+```sh
+apitrace pickle apitrace/swtor.Fleet.trace | python -I tools/swtor/analyze_trace.py fills --each 20
+```

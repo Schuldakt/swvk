@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <set>
@@ -23,6 +24,8 @@
 #include <swtor-vk/adapter.hxx>
 #include <swtor-vk/device_filter.hxx>
 #include <swtor-vk/instance.hxx>
+#include <swtor-vk/ngx_api.hxx>
+#include <swtor-vk/ngx_library.hxx>
 #include <swtor-vk/options.hxx>
 #include <util/env.hxx>
 #include <util/error.hxx>
@@ -94,6 +97,7 @@ SwvkInstance::SwvkInstance(SwvkInstanceFlags flags, PFN_vkGetInstanceProcAddr lo
   m_config.logOptions();
 
   m_options = SwvkOptions(m_config);
+  initNgxLibrary();
 
   if (!initVulkanLoader(loaderProc)) {
     throw SwvkError("Failed to load vulkan-1 library.");
@@ -132,6 +136,34 @@ auto SwvkInstance::initVulkanLoader(PFN_vkGetInstanceProcAddr loaderProc) -> boo
   return m_vkl->getLoaderProc() != nullptr;
 }
 
+void SwvkInstance::initNgxLibrary() {
+  if (m_options.enableNgx == Tristate::kFalse || !hasNgxApi()) {
+    return;
+  }
+
+  const auto Directories = getNgxDirectories(m_options.ngxPath);
+  m_ngx_library          = findNgxLibrary(Directories);
+
+  if (m_ngx_library) {
+    Logger::info(str::format("DLAA: Found ",
+                             kNgxLibraryName,
+                             " ",
+                             m_ngx_library->version.toString(),
+                             " in ",
+                             str::fromWs(m_ngx_library->directory.native())));
+    return;
+  }
+
+  // Most players do not have it, so this is no reason for a warning
+  dakt::string places;
+
+  for (const dakt::filesystem::path& directory : Directories) {
+    places += (places.empty() ? "" : " or ") + str::fromWs(directory.native());
+  }
+
+  Logger::info(str::format("DLAA: No ", kNgxLibraryName, " in ", places));
+}
+
 void SwvkInstance::initSupportedExtensions() {
   uint32t extensionCount = 0U;
   m_vkl->vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr);
@@ -153,6 +185,10 @@ void SwvkInstance::initSupportedExtensions() {
   // Prefer the KHR version of the surface maintenance extension
   if (m_extension_info.khrSurfaceMaintenance1.specVersion != 0U) {
     m_extension_info.extSurfaceMaintenance1.specVersion = 0U;
+  }
+
+  if (!m_ngx_library) {
+    m_extension_info.khrGetPhysicalDeviceProperties2.specVersion = 0U;
   }
 }
 
@@ -378,6 +414,7 @@ auto SwvkInstance::getExtensionList() noexcept
    &m_extension_info.extDebugUtils,
    &m_extension_info.extSurfaceMaintenance1,
    &m_extension_info.extSwapchainColorSpace,
+   &m_extension_info.khrGetPhysicalDeviceProperties2,
    &m_extension_info.khrGetSurfaceCapabilities2,
    &m_extension_info.khrSurface,
    &m_extension_info.khrSurfaceMaintenance1,

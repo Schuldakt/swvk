@@ -72,6 +72,11 @@ class SwvkPipelineStore {
     /// @brief Adds the pipelines of @ref SwvkPipelineDatabase::parseText
     void addSeed(dakt::string_view text);
 
+    /// @copydoc SwvkPipelineDatabase::setSingleSampled
+    [[nodiscard]] auto setSingleSampled(bool isSingleSampled) -> usize {
+      return m_database.setSingleSampled(isSingleSampled);
+    }
+
     /// @brief Makes a shader available
     /// @returns The number of known pipelines that can be compiled now, see @ref takeNext
     [[nodiscard]] auto addShader(const Rc<SwvkShader>& shader) -> usize;

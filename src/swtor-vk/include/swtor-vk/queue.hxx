@@ -24,7 +24,6 @@
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
-class SwvkCheckpointBuffer;
 class SwvkDevice;
 
 /// @brief Called with @c true before and with @c false after the Vulkan queue is used
@@ -156,8 +155,6 @@ class SwvkSubmissionQueue {
     static constexpr uint64t kDefaultTimeout = 5'000'000'000U;
 
     SwvkDevice*              m_device        = nullptr;
-    /// Null unless hang debugging is enabled
-    SwvkCheckpointBuffer*  m_checkpoints     = nullptr;
     SwvkQueueCallback      m_callback;
 
     SwvkTimelineSemaphores m_semaphores;

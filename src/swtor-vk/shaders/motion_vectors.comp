@@ -1,0 +1,72 @@
+#version 460
+
+#extension GL_EXT_samplerless_texture_functions : enable
+
+// Where each pixel of the scene was in the previous frame, if only the camera has moved. The
+// matrices are prepared in double precision, see motion_vectors.cxx.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) writeonly uniform image2D dst;
+
+layout(binding = 1) uniform texture2D depth_buffer;
+
+struct transform_t {
+  vec4 x;
+  vec4 y;
+  vec4 w;
+};
+
+layout(push_constant) uniform motion_args_t {
+  transform_t world;
+  transform_t sky;
+  vec2        center;
+  float       world_pivot;
+  float       sky_pivot;
+  uvec2       extent;
+  float       sky_depth;
+} args;
+
+// Has to match kMaxMotion in motion_vectors.hxx
+const float MAX_MOTION = 32768.0f;
+
+vec2 get_motion(transform_t move, vec2 pos, float depth) {
+  vec4  q     = vec4(pos, depth, 1.0f);
+  float delta = dot(move.w, q);
+  float w     = 1.0f + delta;
+
+  // It was behind the camera
+  if (w <= 0.0f)
+    return vec2(0.0f);
+
+  vec2 motion = (vec2(dot(move.x, q), dot(move.y, q)) - pos * delta) / w;
+  return clamp(motion, vec2(-MAX_MOTION), vec2(MAX_MOTION));
+}
+
+// Rounds to the nearest half float. The driver may do so in any direction when it stores the vector,
+// and Nvidia's cuts off, which makes every vector too short.
+vec2 round_to_half(vec2 value) {
+  const int MANTISSA_BITS = 11;
+  const int MIN_EXPONENT  = -24;
+
+  ivec2 exponent;
+  frexp(value, exponent);
+
+  ivec2 unit = max(exponent - MANTISSA_BITS, ivec2(MIN_EXPONENT));
+  return ldexp(roundEven(ldexp(value, -unit)), unit);
+}
+
+void main() {
+  uvec2 pixel = gl_GlobalInvocationID.xy;
+
+  if (any(greaterThanEqual(pixel, args.extent)))
+    return;
+
+  float depth  = texelFetch(depth_buffer, ivec2(pixel), 0).r;
+  vec2  pos    = vec2(pixel) - args.center;
+  vec2  motion = depth >= args.sky_depth
+    ? get_motion(args.sky, pos, depth - args.sky_pivot)
+    : get_motion(args.world, pos, depth - args.world_pivot);
+
+  imageStore(dst, ivec2(pixel), vec4(round_to_half(motion), 0.0f, 0.0f));
+}

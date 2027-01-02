@@ -14,6 +14,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,8 @@
 #include <swtor-vk/implicit_resolve.hxx>
 #include <swtor-vk/limits.hxx>
 #include <swtor-vk/memory.hxx>
+#include <swtor-vk/motion_vectors.hxx>
+#include <swtor-vk/object_motion.hxx>
 #include <swtor-vk/pipelayout.hxx>
 #include <swtor-vk/presenter.hxx>
 #include <swtor-vk/sampler.hxx>
@@ -631,6 +634,43 @@ class SwvkContext : public RcObject {
                       uint32t               sample      = 0U,
                       uint32t               stencilBits = ~0U);
 
+    // DLAA: context_motion.cxx
+
+    /// @brief Calculates the motion vectors of all pixels that only move with the camera
+    ///
+    /// Each is the position in the previous frame minus that in the current one, in pixels, x to
+    /// the right and y down, without jitter. Both images get the usage they need.
+    /// @param motion Receives the vectors. A view of an @c R16G16_SFLOAT image.
+    /// @param depth Depth of the scene, with one sample per pixel. Keeps its contents.
+    /// @param info From @ref makeMotionVectorInfo
+    void computeMotionVectors(const Rc<SwvkImageView>&    motion,
+                              const Rc<SwvkImageView>&    depth,
+                              const SwvkMotionVectorInfo& info);
+
+    /// @brief Draws objects that move on their own over the vectors of @ref computeMotionVectors
+    ///
+    /// Only pixels that show an object change: those whose depth is that of the object.
+    /// @param motion The vectors
+    /// @param depth Depth of the scene, with one sample per pixel. Keeps its contents.
+    /// @param info The objects. Without any, nothing happens.
+    void drawObjectMotion(const Rc<SwvkImageView>&    motion,
+                          const Rc<SwvkImageView>&    depth,
+                          const SwvkObjectMotionInfo& info);
+
+    /// @brief Creates the pipelines for @ref drawObjectMotion, which does nothing without them
+    /// @throws SwvkError if the driver fails
+    void prepareObjectMotion() const;
+
+    /// @brief Writes an image to a file, to look at while debugging
+    ///
+    /// Submits the command list and waits for the GPU. The file has the first level and layer of
+    /// the view, only the depth of images that have one, in little-endian: @c SWVKIMG1, then
+    /// width, height, the @c VkFormat of the image and the bytes per texel with 32 bits each, then
+    /// the rows from top to bottom without gaps.
+    /// @param view The image, with one sample per pixel and a format that is not compressed
+    /// @param path File in UTF-8. Missing folders are created.
+    void dumpImage(const Rc<SwvkImageView>& view, const dakt::string& path);
+
   private:
     using AccessBatch                                        = dakt::span<const SwvkResourceAccess>;
 
@@ -936,6 +976,13 @@ class SwvkContext : public RcObject {
 
     /// @brief Does both, for a single command that follows. The barriers are only batched.
     void syncResources(SwvkCmdBuffer cmdBuffer, AccessBatch batch, bool flushClears = true);
+
+    /// @brief Waits for everything that @ref drawObjectMotion reads and writes
+    void
+    syncObjectMotion(SwvkImageView& motion, SwvkImageView& depth, const SwvkObjectMotionInfo& info);
+
+    /// @brief Draws all objects, within a render pass
+    void recordObjectMotion(SwvkImageView& depth, const SwvkObjectMotionInfo& info) const;
 
     void accessMemory(SwvkCmdBuffer         cmdBuffer,
                       VkPipelineStageFlags2 srcStages,

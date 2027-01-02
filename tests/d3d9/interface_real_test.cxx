@@ -6,6 +6,7 @@
 
 #include <core/config>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -27,6 +28,7 @@
 #include <swtor-vk/adapter.hxx>
 #include <swtor-vk/instance.hxx>
 #include <vulkan/util.hxx>
+#include <wsi/monitor.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
@@ -83,6 +85,11 @@ void checkFields(test::Checker&                       checker,
   }
 }
 
+/// @returns The number of adapters there should be: one for each display, and one without any
+auto displayCount() -> UINT {
+  return static_cast<UINT>(dakt::max<usize>(wsi::enumDisplays(true).size(), 1U));
+}
+
 void checkCaps(test::Checker& checker, IDirect3D9& d3d9) {
   auto caps = dakt::bit_cast<D3DCAPS9>(dakt::array<uint8t, sizeof(D3DCAPS9)>{});
   checker.check(d3d9.GetDeviceCaps(0U, kDevice, &caps) == D3D_OK, "GetDeviceCaps");
@@ -91,12 +98,15 @@ void checkCaps(test::Checker& checker, IDirect3D9& d3d9) {
   checkFields<float>(checker, caps, test::kFloatCapsFields);
 
   checker.check(caps.DeviceType == kDevice && caps.AdapterOrdinal == 0U, "adapter of the caps");
+  // The group has the displays of the same graphics card, which is all of them at most
   checker.check(caps.MasterAdapterOrdinal
                   == 0U
                   && caps.AdapterOrdinalInGroup
                   == 0U
                   && caps.NumberOfAdaptersInGroup
-                  == 1U,
+                  >= 1U
+                  && caps.NumberOfAdaptersInGroup
+                  <= displayCount(),
                 "adapter group of the caps");
   checker.check(caps.VS20Caps.Caps
                   == D3DVS20CAPS_PREDICATION
@@ -120,7 +130,7 @@ void checkCaps(test::Checker& checker, IDirect3D9& d3d9) {
 
 /// @brief The other questions, whose answers depend on the machine
 void checkAdapter(test::Checker& checker, IDirect3D9& d3d9, const SwvkAdapterInfo& info) {
-  checker.check(d3d9.GetAdapterCount() == 1U, "one adapter");
+  checker.check(d3d9.GetAdapterCount() == displayCount(), "one adapter for each display");
   checker.check(d3d9.GetAdapterMonitor(0U) != nullptr, "monitor");
 
   for (const BOOL bWindowed : {FALSE, TRUE}) {

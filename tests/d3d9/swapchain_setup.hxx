@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstddef>
 #include <format>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -40,6 +41,7 @@
 #include <support/hidden_window.hxx>
 #include <swtor-vk/device.hxx>
 #include <swtor-vk/instance.hxx>
+#include <swtor-vk/ngx_api.hxx>
 #include <util/library.hxx>
 #include <util/thread.hxx>
 #include <vulkan/loader.hxx>
@@ -402,9 +404,11 @@ class World {
     /// @param config Value of @c SWVK_CONFIG
     /// @param extended Whether the interface is a D3D9Ex one
     /// @param driver Functions of the fake driver
+    /// @param adjust Changes the physical device. Only for the first world at a time.
     explicit World(const char*               config   = "",
                    bool                      extended = false,
-                   PFN_vkGetInstanceProcAddr driver   = &fake::presenter::getInstanceProcAddr)
+                   PFN_vkGetInstanceProcAddr driver   = &fake::presenter::getInstanceProcAddr,
+                   void (*adjust)(fake::Driver&)      = nullptr)
         : m_window({.width = display::kWindowSize.width, .height = display::kWindowSize.height}) {
       // The fakes have one state for all devices, which must not change while there is another one
       if (count()++ == 0U) {
@@ -415,6 +419,10 @@ class World {
         // Describes the physical device, which the other instance finds as well
         dakt::ignore = fake::queue::createDevice();
         fake::queue::reset();
+
+        if (adjust != nullptr) {
+          adjust(fake::driver());
+        }
       }
 
       ::SetEnvironmentVariableA("SWVK_CONFIG", config);
@@ -458,15 +466,18 @@ class World {
     /// @brief Creates the device, without bringing a window to the front as the interface does for
     ///        full screen
     /// @param [in,out] parameters One structure for each head
-    auto create(D3DPRESENT_PARAMETERS* parameters,
-                DWORD                  flags = D3DCREATE_HARDWARE_VERTEXPROCESSING) -> HRESULT {
+    /// @param ngxApi The runtime for DLAA
+    auto create(D3DPRESENT_PARAMETERS*       parameters,
+                DWORD                        flags  = D3DCREATE_HARDWARE_VERTEXPROCESSING,
+                dakt::unique_ptr<SwvkNgxApi> ngxApi = createNgxApi()) -> HRESULT {
       D3D9Adapter& adapter = *m_interface->getAdapter(0U);
       m_device             = makeCom<D3D9DeviceEx>(*m_interface.ptr(),
                                                    adapter,
                                                    D3DDEVTYPE_HAL,
                                                    m_window.handle(),
                                                    flags,
-                                                   adapter.getSwvkAdapter()->createDevice());
+                                                   adapter.getSwvkAdapter()->createDevice(),
+                                                   dakt::move(ngxApi));
       return m_device->initialReset(parameters, nullptr);
     }
 

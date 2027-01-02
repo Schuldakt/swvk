@@ -10,8 +10,7 @@
 /swtor_dx12_screenshots/
 __pycache__/
 .ruff_cache/
-# NVIDIA SDK checkouts for the DLAA work (2.0): local only until that work starts
-/NVIDIADLSS/
+# Not used: DLAA goes through NGX directly (the NVIDIADLSS submodule)
 /NVIDIAStreamlineSDK/
 # Logs and captures of a session
 *.log

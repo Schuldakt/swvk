@@ -35,6 +35,9 @@
 /// dependency: the layer then has nothing left to forget. This test checks that, with the same steps.
 /// It fails if the layer ever reports something there. If it stops to report the first form, only a
 /// line of the output changes.
+///
+/// Layer 1.4.370 (2026-12-31) no longer reports the first form. It does not report the sequence
+/// without the acquire barrier either, which 1.4.350 did, so that is printed and not checked.
 
 #include <core/config>
 
@@ -386,9 +389,14 @@ auto collectMessages(test::Checker&        checker,
 void run(test::Checker& checker) {
   ::SetEnvironmentVariableA("VK_LAYER_VALIDATE_SYNC", "1");
 
-  // What the reports below look like when they are right
-  checker.check(!collectMessages(checker, kTop, false, HostCommand::kNone).empty(),
-                "a missing acquire barrier is reported");
+  // What the reports below look like when they are right. Layer 1.4.350 reports this one, layer
+  // 1.4.370 takes the semaphore for a full dependency and reports nothing, so it only prints.
+  // That the layer finds a missing barrier at all is checked in queue_real_test.cxx.
+  const bool bControl = !collectMessages(checker, kTop, false, HostCommand::kNone).empty();
+  dakt::cout
+    << "  without the acquire barrier: "
+    << (bControl ? "reported" : "no report, as with layer 1.4.370")
+    << '\n';
 
   checker.check(collectMessages(checker, kTop, true, HostCommand::kNone).empty(),
                 "the layer accepts the commands");

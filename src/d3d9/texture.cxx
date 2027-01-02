@@ -22,6 +22,7 @@
 #include <d3d9/texture_object.hxx>
 #include <d3d9/volume.hxx>
 #include <log/log.hxx>
+#include <swtor-vk/frame_calls.hxx>
 #include <util/string.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
@@ -167,6 +168,8 @@ auto STDMETHODCALLTYPE D3D9BaseTexture<SubresourceType, Base>::GetAutoGenFilterT
 
 template <typename SubresourceType, typename Base>
 void STDMETHODCALLTYPE D3D9BaseTexture<SubresourceType, Base>::GenerateMipSubLevels() {
+  const auto Timer = this->parent()->timeCall(SwvkFrameCall::kGenerateMipSubLevels);
+
   if (!m_texture.needsMipGen()) {
     return;
   }
@@ -179,6 +182,7 @@ void STDMETHODCALLTYPE D3D9BaseTexture<SubresourceType, Base>::GenerateMipSubLev
 
 template <typename SubresourceType, typename Base>
 void STDMETHODCALLTYPE D3D9BaseTexture<SubresourceType, Base>::PreLoad() {
+  const auto Timer = this->parent()->timeCall(SwvkFrameCall::kPreLoad);
   m_texture.preLoadAll();
 }
 

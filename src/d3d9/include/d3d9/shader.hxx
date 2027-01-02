@@ -10,6 +10,7 @@
 #include <core/config>
 
 #include <algorithm>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -97,8 +98,14 @@ class D3D9CommonShader {
 
     /// @returns Samplers and render targets that the shader uses
     [[nodiscard]] auto getShaderMask() const noexcept -> D3D9ShaderMasks {
-      return {.samplerMask = m_analysis.getSamplerMask(),
-              .rtMask      = m_analysis.getRenderTargetMask()};
+      return {.samplerMask     = m_analysis.getSamplerMask(),
+              .rtMask          = m_analysis.getRenderTargetMask(),
+              .explicitLodMask = m_analysis.getExplicitLodMask()};
+    }
+
+    /// @returns See @ref D3D9ShaderAnalysis::getFxaaThreshold
+    [[nodiscard]] auto getFxaaThreshold() const noexcept -> const dakt::optional<uint32t>& {
+      return m_analysis.getFxaaThreshold();
     }
 
     /// @returns Type and version of the shader

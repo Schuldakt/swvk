@@ -1,0 +1,40 @@
+#version 460
+
+#extension GL_EXT_samplerless_texture_functions : enable
+
+// Puts the picture of DLAA in the place of the scene, or shows the motion vectors there. The game
+// has numbers of its own in the alpha channel, which depth of field reads later, so that one stays.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) writeonly uniform image2D dst;
+
+// The same image as above
+layout(binding = 1) uniform texture2D scene;
+layout(binding = 2) uniform texture2D src;
+
+layout(push_constant) uniform compose_args_t {
+  uvec2 extent;
+  bool  shows_motion;
+} args;
+
+// Vectors of this many pixels have the full color
+const float LONGEST = 32.0f;
+
+// Gray is no motion. Red: to the right, green: down. Square root, so that small ones are visible.
+vec3 show(vec2 motion) {
+  vec2 part = clamp(motion / LONGEST, -1.0f, 1.0f);
+  return vec3(0.5f + 0.5f * sign(part) * sqrt(abs(part)), 0.5f);
+}
+
+void main() {
+  ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+
+  if (any(greaterThanEqual(uvec2(pos), args.extent)))
+    return;
+
+  vec4  texel = texelFetch(src, pos, 0);
+  float alpha = texelFetch(scene, pos, 0).a;
+
+  imageStore(dst, pos, vec4(args.shows_motion ? show(texel.xy) : texel.rgb, alpha));
+}

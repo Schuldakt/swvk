@@ -116,6 +116,15 @@ class D3D9CommonTexture {
     /// @returns Texture properties
     [[nodiscard]] auto desc() const noexcept -> const D3D9CommonTextureDesc& { return m_desc; }
 
+    /// @returns Number of samples that the texture really has
+    ///
+    /// The description has the number that the application asked for, which differs if there is DLAA.
+    /// Whatever the application is told or refused depends on the description, and
+    /// whatever is drawn or copied on this.
+    [[nodiscard]] auto getSampleCount() const noexcept -> VkSampleCountFlagBits {
+      return m_sample_count;
+    }
+
     /// @returns The Vulkan format of the resource
     [[nodiscard]] auto getFormatMapping() const noexcept -> const D3D9VkFormatMapping& {
       return m_mapping;
@@ -502,6 +511,8 @@ class D3D9CommonTexture {
     D3DTEXTUREFILTERTYPE            m_mip_filter       = D3DTEXF_LINEAR;
     D3D9CommonTextureMapMode        m_map_mode         = D3D9CommonTextureMapMode::kNone;
 
+    VkSampleCountFlagBits           m_sample_count     = VK_SAMPLE_COUNT_1_BIT;
+
     bool                            m_shadow           = false;
     bool                            m_upgraded_to_d32f = false;
     bool                            m_supports_fetch4  = false;
@@ -512,6 +523,8 @@ class D3D9CommonTexture {
 
     /// @returns The image, or @c nullptr if the driver does not support it
     [[nodiscard]] auto        createPrimaryImage() const -> Rc<SwvkImage>;
+
+    [[nodiscard]] auto        determineSampleCount() const noexcept -> VkSampleCountFlagBits;
 
     [[nodiscard]] auto        determineShadowState() const noexcept -> bool;
 

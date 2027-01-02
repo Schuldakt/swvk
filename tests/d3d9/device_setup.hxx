@@ -9,6 +9,9 @@
 
 #include <core/config>
 
+#include <memory>
+#include <utility>
+
 #include <com/include.hxx>
 #include <com/pointer.hxx>
 #include <d3d9/adapter.hxx>
@@ -20,6 +23,7 @@
 #include <d3d9/options.hxx>
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/ngx_api.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
@@ -34,14 +38,21 @@ class DeviceSetup {
     /// @param device The device of the backend
     /// @param isExtended Whether to act as a D3D9Ex interface
     /// @param behaviorFlags The @c D3DCREATE flags
-    explicit DeviceSetup(const Rc<SwvkDevice>& device,
-                         bool                  isExtended    = false,
-                         DWORD                 behaviorFlags = D3DCREATE_HARDWARE_VERTEXPROCESSING)
+    /// @param ngxApi The runtime for DLAA
+    explicit DeviceSetup(const Rc<SwvkDevice>&        device,
+                         bool                         isExtended = false,
+                         DWORD                        behaviorFlags = D3DCREATE_HARDWARE_VERTEXPROCESSING,
+                         dakt::unique_ptr<SwvkNgxApi> ngxApi        = createNgxApi())
         : m_options(device->adapter().ptr(), device->instance()->config())
         , m_adapter(
             makeRc<D3D9Adapter>(*device->instance(), device->adapter(), m_options, isExtended, 0U))
         , m_device(
-            makeCom<D3D9DeviceEx>(*m_adapter, D3DDEVTYPE_HAL, HWND{}, behaviorFlags, device)) {}
+            makeCom<D3D9DeviceEx>(*m_adapter,
+                                  D3DDEVTYPE_HAL,
+                                  HWND{},
+                                  behaviorFlags,
+                                  device,
+                                  dakt::move(ngxApi))) {}
 
     ~DeviceSetup()                                                   = default;
 

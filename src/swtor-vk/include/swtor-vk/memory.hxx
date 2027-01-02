@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -652,9 +653,22 @@ class alignas(kCacheLineSize) SwvkResourceAllocation {
     /// @returns Pointer to descriptor info
     [[nodiscard]] auto createImageView(const SwvkImageViewKey& key) -> const SwvkDescriptor*;
 
+    /// @brief Binds the image to its memory, if that was put off
+    ///
+    /// The allocator puts it off while an image is presented, since NVIDIA's driver would let the
+    /// thread wait for that. Has to be called before anything but the memory requirements of the
+    /// image is used. Any thread may do that. An error can only be logged here.
+    DAKTLIB_ALWAYS_INLINE void bindImage() noexcept {
+      if (m_is_bind_pending.load(dakt::memory_order_acquire)) [[unlikely]] {
+        bindPendingImage();
+      }
+    }
+
   private:
-    dakt::atomic<uint32t>                       m_use_count = {0U};
-    SwvkAllocationFlags                         m_flags;
+    dakt::atomic<uint32t> m_use_count = {0U};
+    SwvkAllocationFlags   m_flags;
+    /// Whether @ref m_image is not bound to its memory yet
+    dakt::atomic<bool>                          m_is_bind_pending = {false};
     SwvkMemoryKind                              m_kind            = SwvkMemoryKind::kOther;
 
     dakt::atomic<uint64t>                       m_resource_cookie = {0U};
@@ -681,6 +695,13 @@ class alignas(kCacheLineSize) SwvkResourceAllocation {
     SwvkResourceAllocation*                     m_next_in_chunk = nullptr;
 
     void destroyBufferViews() noexcept { m_buffer_views.reset(); }
+
+    /// @brief Destroys all Vulkan objects of the allocation
+    ///
+    /// The driver may take long, so call it without the lock of the allocator.
+    void destroyObjects() noexcept;
+
+    void bindPendingImage() noexcept;
 
     void free();
 };
@@ -1028,6 +1049,8 @@ struct SwvkAllocationInfo {
     SwvkAllocationModes mode;
     /// What the allocation is for. The allocator only looks at the usage if this is @c kAuto.
     SwvkMemoryKind kind = SwvkMemoryKind::kAuto;
+    /// Whether the first use of an image may bind it to its memory
+    bool canDeferBind   = false;
 };
 
 /// @brief Relocation entry
@@ -1241,6 +1264,13 @@ class SwvkMemoryAllocator {
     /// Not cheap: takes the lock of the allocator and asks the driver.
     void logMemoryReport();
 
+    /// @brief Finds out what is at an address on the GPU, to explain a fault of the device
+    ///
+    /// Only knows chunks, not memory of a single resource or of the driver.
+    /// @param address Address on the GPU
+    /// @returns The chunk and the resource in it, as text for the log
+    [[nodiscard]] auto describeAddress(VkDeviceAddress address) -> dakt::string;
+
     /// @brief Queries shared cache stats
     ///
     /// Returns statistics for all shared caches.
@@ -1290,10 +1320,19 @@ class SwvkMemoryAllocator {
     /// relocate it.
     void lockResourceGpuAddress(const Rc<SwvkResourceAllocation>& allocation);
 
+    /// @brief Tells the allocator that an image is being presented, or not anymore
+    ///
+    /// During @c vkQueuePresentKHR, NVIDIA's driver has a lock that it also needs to bind memory to
+    /// an image and to destroy one. The allocator puts both off until the present is through, so
+    /// that no other thread has to wait for it.
+    /// @param isPresenting Whether a present is about to begin
+    void setPresenting(bool isPresenting) noexcept { m_is_presenting.store(isPresenting); }
+
     /// @brief Performs clean-up tasks
     ///
     /// Intended to be called periodically by a worker thread in order to initiate
-    /// defragmentation, clean up the allocation cache and free unused memory.
+    /// defragmentation, clean up the allocation cache and free unused memory. Has to be called
+    /// after every present, by the thread that presents.
     void performTimedTasks();
 
     /// @brief Polls relocation list
@@ -1359,6 +1398,15 @@ class SwvkMemoryAllocator {
 
     /// Protected by the lock of the allocator
     SwvkMemoryKindTable m_kinds                                    = {};
+
+    /// Whether binding and destroying images would wait for a present
+    dakt::atomic<bool> m_is_presenting                             = {false};
+    /// Held while an image is bound that was not when it was created
+    Mutex m_bind_mutex;
+    /// Protects the list after it. No other lock is taken while it is held.
+    Mutex m_parked_mutex;
+    /// Allocations that nothing uses anymore, to be freed after the present
+    SwvkResourceAllocation* m_parked = nullptr;
 
     /// @brief Allocates memory of one type
     /// @returns The allocation, or null if there is no room and no chunk could be added
@@ -1428,28 +1476,37 @@ class SwvkMemoryAllocator {
 
     void               freeDeviceMemory(SwvkMemoryType& type, SwvkDeviceMemory memory);
 
-    void               freeAllocation(SwvkResourceAllocation* allocation);
+    /// @brief Binds an image to the memory of its allocation
+    [[nodiscard]] auto bindImageMemory(const SwvkResourceAllocation& allocation) const -> VkResult;
 
-    void               freeLocalCache(SwvkLocalAllocationCache* cache);
+    /// @brief Frees an allocation, or parks it if that would have to wait for a present
+    void freeAllocation(SwvkResourceAllocation* allocation);
 
-    void               freeCachedAllocations(SwvkResourceAllocation* allocation);
+    void freeAllocationNow(SwvkResourceAllocation* allocation);
 
-    void               freeCachedAllocationsLocked(SwvkResourceAllocation* allocation);
+    /// @brief Frees what was parked during a present
+    void freeParkedAllocations();
 
-    void               freeEmptyChunksForType(SwvkMemoryType&                 type,
-                                              VkDeviceSize                    allocationSize,
-                                              HighResolutionClock::time_point time);
+    void freeLocalCache(SwvkLocalAllocationCache* cache);
 
-    void               freeEmptyChunksInHeap(const SwvkMemoryHeap&           heap,
-                                             VkDeviceSize                    allocationSize,
-                                             HighResolutionClock::time_point time);
+    void freeCachedAllocations(SwvkResourceAllocation* allocation);
 
-    auto               freeEmptyChunksInPool(SwvkMemoryType&                 type,
-                                             SwvkMemoryPool&                 pool,
-                                             VkDeviceSize                    allocationSize,
-                                             HighResolutionClock::time_point time) -> bool;
+    void freeCachedAllocationsLocked(SwvkResourceAllocation* allocation);
 
-    void               mapDeviceMemory(SwvkDeviceMemory& memory, VkMemoryPropertyFlags properties);
+    void freeEmptyChunksForType(SwvkMemoryType&                 type,
+                                VkDeviceSize                    allocationSize,
+                                HighResolutionClock::time_point time);
+
+    void freeEmptyChunksInHeap(const SwvkMemoryHeap&           heap,
+                               VkDeviceSize                    allocationSize,
+                               HighResolutionClock::time_point time);
+
+    auto freeEmptyChunksInPool(SwvkMemoryType&                 type,
+                               SwvkMemoryPool&                 pool,
+                               VkDeviceSize                    allocationSize,
+                               HighResolutionClock::time_point time) -> bool;
+
+    void mapDeviceMemory(SwvkDeviceMemory& memory, VkMemoryPropertyFlags properties);
 
     /// @brief Counts a new allocation as one of its kind. Needs the lock.
     void countAllocation(SwvkResourceAllocation& allocation, SwvkMemoryKind kind);

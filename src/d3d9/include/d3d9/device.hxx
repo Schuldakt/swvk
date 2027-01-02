@@ -31,6 +31,9 @@
 #include <d3d9/constant_set.hxx>
 #include <d3d9/cursor.hxx>
 #include <d3d9/device_child.hxx>
+#include <d3d9/dlaa.hxx>
+#include <d3d9/dlaa_frame.hxx>
+#include <d3d9/dlaa_jitter.hxx>
 #include <d3d9/fixed_function.hxx>
 #include <d3d9/fixed_function_state.hxx>
 #include <d3d9/format_helpers.hxx>
@@ -53,8 +56,11 @@
 #include <swtor-vk/constant_state.hxx>
 #include <swtor-vk/cs.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_calls.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/image.hxx>
+#include <swtor-vk/ngx_api.hxx>
 #include <swtor-vk/paged_resource.hxx>
 #include <swtor-vk/shader.hxx>
 #include <swtor-vk/staging.hxx>
@@ -70,6 +76,7 @@
 DAKTLIB_BEGIN_NAMESPACE_SWVK
 
 class D3D9Query;
+class D3D9TimedDevice;
 class D3D9UserDefinedAnnotation;
 
 /// @brief Whether the application can use the device
@@ -224,6 +231,10 @@ struct D3D9TextureSlotTracking {
 
     /// Texture stages used by fixed-function pixel shader
     uint32t ffpsTextures         = 0U;
+
+    /// Whether the last draw that read a slot took the level of detail from the shader. Only up to
+    /// date while samplers have a bias for DLAA, which these slots do not get.
+    uint32t explicitLod          = 0U;
 };
 
 /// @brief What the device has to know about the render targets at every draw
@@ -278,23 +289,27 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
     /// @param focusWindow Focus window, may be null
     /// @param behaviorFlags The @c D3DCREATE flags
     /// @param device The device of the backend
-    D3D9DeviceEx(D3D9Adapter&   adapter,
-                 D3DDEVTYPE     deviceType,
-                 HWND           focusWindow,
-                 DWORD          behaviorFlags,
-                 Rc<SwvkDevice> device);
+    /// @param ngxApi NVIDIA's runtime for DLAA, or what a test has instead. Only used with the
+    /// option.
+    D3D9DeviceEx(D3D9Adapter&                 adapter,
+                 D3DDEVTYPE                   deviceType,
+                 HWND                         focusWindow,
+                 DWORD                        behaviorFlags,
+                 Rc<SwvkDevice>               device,
+                 dakt::unique_ptr<SwvkNgxApi> ngxApi = createNgxApi());
 
     /// @brief Creates the device of an interface, which it keeps alive
     ///
     /// The only constructor that changes the floating point unit, unless @c D3DCREATE_FPU_PRESERVE
     /// is set. Call @ref initialReset next.
     /// @param parent The interface that the adapter belongs to
-    D3D9DeviceEx(IDirect3D9Ex&  parent,
-                 D3D9Adapter&   adapter,
-                 D3DDEVTYPE     deviceType,
-                 HWND           focusWindow,
-                 DWORD          behaviorFlags,
-                 Rc<SwvkDevice> device);
+    D3D9DeviceEx(IDirect3D9Ex&                parent,
+                 D3D9Adapter&                 adapter,
+                 D3DDEVTYPE                   deviceType,
+                 HWND                         focusWindow,
+                 DWORD                        behaviorFlags,
+                 Rc<SwvkDevice>               device,
+                 dakt::unique_ptr<SwvkNgxApi> ngxApi = createNgxApi());
 
     /// @brief Submits everything that was recorded and waits for the GPU
     ~D3D9DeviceEx() override;
@@ -692,6 +707,11 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
 
     [[nodiscard]] auto getOptions() const noexcept -> const D3D9Options& { return m_options; }
 
+    /// @returns Whether multisampled images get one sample, because DLAA replaces the others
+    [[nodiscard]] auto hasSingleSamples() const noexcept -> bool {
+      return m_dlaa != nullptr && m_dlaa->replacesSamples();
+    }
+
     /// @returns Whether the interface is a D3D9Ex one
     [[nodiscard]] auto isExtended() const noexcept -> bool { return m_adapter->isExtended(); }
 
@@ -881,8 +901,26 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
     /// @param frameId Number of the frame
     /// @returns The record, for @ref SwvkDevice::presentImage
     [[nodiscard]] auto endFrameRecord(uint64t frameId) -> SwvkFrameRecord {
-      return m_device->frameLog().endFrame(frameId, m_cs_thread.backlog());
+      const SwvkFrameRecord Record = m_device->frameLog().endFrame(frameId, m_cs_thread.backlog());
+
+      if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+        [[unlikely]] {
+        pDiagnostics->endFrame(Record);
+      }
+
+      return Record;
     }
+
+    /// @brief Measures a call to an object of the device for the frame diagnostics
+    ///
+    /// The calls to the device itself are measured by @ref D3D9TimedDevice.
+    /// @returns A timer that has to live as long as the call
+    [[nodiscard]] auto timeCall(SwvkFrameCall call) const noexcept -> SwvkFrameCallTimer {
+      return {m_device->diagnostics(), call};
+    }
+
+    /// @returns What the application gets as the device: this one, or what measures its calls
+    [[nodiscard]] auto getInterface() noexcept -> IDirect3DDevice9Ex*;
 
     /// @returns Number of the chunk that contains the last command
     [[nodiscard]] auto getCurrentSequenceNumber() const noexcept -> uint64t {
@@ -931,12 +969,18 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
     D3D9Adapter*      m_adapter;
     Rc<SwvkDevice>    m_device;
 
+    /// Null without the frame diagnostics
+    dakt::unique_ptr<D3D9TimedDevice> m_timed_device;
+
     /// Used by commands
-    D3D9FormatHelper      m_converter{m_device};
+    D3D9FormatHelper m_converter{m_device};
 
-    D3D9FfShaderModuleSet m_ff_modules;
+    /// Null unless an option needs it. Used by commands.
+    dakt::unique_ptr<D3D9Dlaa> m_dlaa;
 
-    D3D9ShaderModuleSet   m_shader_modules;
+    D3D9FfShaderModuleSet      m_ff_modules;
+
+    D3D9ShaderModuleSet        m_shader_modules;
 
     /// Indexed with @ref D3D9ConstantBufferIndex
     dakt::array<D3D9ConstantBuffer, kD3D9ConstantBufferCount> m_constant_buffers;
@@ -966,21 +1010,24 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
     D3D9VbSlotTracking                                     m_vb_slot_tracking;
 
     /// Number of buffers whose contents had to come back from the GPU for a lock
-    uint32t m_buffer_readbacks                   = 0U;
+    uint32t m_buffer_readbacks                  = 0U;
 
     // The enablement of below features is tracked independently of render states both due to
     // complexity and to avoid incurring overhead on all render state changes
-    bool m_alpha_test_enabled                    = false;
+    bool m_alpha_test_enabled                   = false;
     // Vendor hack state tracking
-    bool m_atoc_enabled                          = false;
-    bool m_nvdb_enabled                          = false;
+    bool m_atoc_enabled                         = false;
+    bool m_nvdb_enabled                         = false;
 
-    bool m_in_scene                              = false;
-    bool m_valid_sample_mask                     = false;
+    bool m_in_scene                             = false;
+    bool m_valid_sample_mask                    = false;
 
     /// Whether the first render target holds numbers and not a picture, see
     /// @c updateMainRenderTarget
-    bool                        m_is_data_target = false;
+    bool m_is_data_target                       = false;
+
+    /// Bias of samplers for DLAA, 0 while it does not work. See @ref applyDlaaActivity.
+    float                       m_dlaa_lod_bias = 0.0F;
 
     SwvkDepthBiasRepresentation m_depth_bias_representation;
     float                       m_depth_bias_scale = 0.0F;
@@ -1214,6 +1261,17 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
                                      DWORD                 attachmentUsage,
                                      IDirect3DSurface9**   ppSurface,
                                      HANDLE*               sharedHandle) -> HRESULT;
+
+    /// @brief Tells the frame diagnostics about a new texture or surface
+    /// @param start When its creation began
+    void noteCreation(int64t start, D3D9CommonTexture& texture) const;
+
+    /// @brief Tells the frame diagnostics about a new buffer
+    /// @param start When its creation began
+    void noteCreation(int64t start, const D3D9BufferDesc& desc) const;
+
+    /// @brief Tells the frame diagnostics about data that is copied for the GPU
+    void noteUpload(SwvkFrameUpload upload, VkDeviceSize size) const noexcept;
 
     /// @brief Counts a new texture and gives it defined contents
     void               initTexture(D3D9CommonTexture& texture);
@@ -1518,8 +1576,20 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
     ///
     /// The least anisotropy of the options is not used for textures with one level, without a mip
     /// filter, with a point filter or with a negative bias of the level of detail, and in draws to
-    /// targets that hold no picture.
+    /// targets that hold no picture. The bias for DLAA is not used with a negative bias either, nor
+    /// in such draws, nor for textures whose level of detail comes from the shader.
     void bindSampler(uint32t sampler);
+
+    /// @brief Adapts samplers and known pipelines to whether DLAA works
+    ///
+    /// Only called when the device is created or reset, so everything in a frame has the same
+    /// samplers, even if DLAA fails in between.
+    void applyDlaaActivity(bool isActive);
+
+    /// @brief Marks samplers that gain or lose the bias for DLAA with the shaders of a draw
+    /// @param explicitLodMask Slots that the shaders read with a level of detail of their own
+    /// @param usedTextures Slots that the shaders read and that have a texture
+    void trackExplicitLod(uint32t explicitLodMask, uint32t usedTextures) noexcept;
 
     /// @param mask Samplers to bind again
     void undirtySamplers(uint32t mask);
@@ -1535,6 +1605,89 @@ class D3D9DeviceEx final : public ComObjectClamp<IDirect3DDevice9Ex> {
 
     /// @brief Reads what the CS thread knows about samplers
     void updateSamplerStats() noexcept;
+
+    // DLAA: dlaa.cxx. Only for a device that has @ref m_dlaa.
+
+    /// @brief Finds out whether there can be DLAA in this session, and waits for the answer
+    void startDlaa();
+
+    /// @brief Decides whether there is DLAA until the next @c Reset, and waits for the answer
+    ///
+    /// Before the first image is created, because that depends on it.
+    /// @param parameters What the back buffer is about to be created with
+    void decideDlaa(const D3DPRESENT_PARAMETERS& parameters);
+
+    /// @brief Gets the model ready that belongs to the setting of the game, or releases it
+    ///
+    /// Sets @ref D3D9Dlaa::preset and waits for the CS thread, but does not change the state.
+    /// @returns Whether that worked. The reason of a failure is in the log.
+    [[nodiscard]] auto configureDlaa() -> bool;
+
+    /// @brief Writes the model in use and the setting of the game to the log, if one has changed
+    void logDlaaSetting();
+
+    /// @brief Follows a setting of the game that has shown in the frame that ends
+    ///
+    /// Waits for the GPU if that needs another model, and does nothing else if not.
+    void changeDlaaSetting();
+
+    /// @brief Ends everything that needs the CS thread
+    void stopDlaa();
+
+    /// @brief Looks at a draw before it is recorded
+    void observeDlaaDraw();
+
+    /// @brief Compares an opaque object with the frame before, after the draw was prepared
+    ///
+    /// If it may have moved, it becomes one of @ref D3D9Dlaa::candidates.
+    void observeDlaaObject(D3DPRIMITIVETYPE primitiveType, const D3D9DrawRange& range);
+
+    /// @returns The draw without its rows, or nothing if its vertices are of another kind
+    [[nodiscard]] auto makeDlaaMotionDraw(const D3D9DrawRange& range, bool isSkinned) const
+      -> dakt::optional<SwvkObjectMotionDraw>;
+
+    /// @returns The candidates that really were somewhere else in the frame before, with all rows
+    [[nodiscard]] auto takeDlaaMovingObjects() -> dakt::vector<SwvkObjectMotionDraw>;
+
+    /// @brief Copies rows to @ref D3D9Dlaa::objectRows
+    [[nodiscard]] auto addDlaaRows(dakt::span<const Vector4> rows) -> dakt::optional<uint32t>;
+
+    /// @brief Looks at a pass over the whole picture for signs of FXAA
+    void observeDlaaPass();
+
+    /// @brief Does @ref updateShaderConstants for the pixel shader, and turns off its FXAA if the
+    ///        scene is the picture of DLAA
+    ///
+    /// The application still sees its own constants.
+    void updatePixelShaderConstants();
+
+    /// @brief Replaces the picture of the scene, and writes files if somebody wants them
+    void drawDlaa();
+
+    /// @brief Moves what the next draws show, without a change of the state of the application
+    /// @param offset From where the viewport of the application is
+    void moveDlaaViewport(const DlaaOffset& offset);
+
+    void logDlaaDraw(const DlaaDraw& draw, const DlaaDrawInfo& info);
+
+    /// @param flags The @c D3DCLEAR flags
+    void observeDlaaClear(DWORD flags);
+
+    /// @brief Looks at a copy that @c StretchRect has recorded
+    void observeDlaaCopy(const D3D9Surface& source, const D3D9Surface& destination);
+
+    void observeDlaaReset();
+
+    /// @brief Tells the analysis which surface the back buffer is, after it may have changed
+    void updateDlaaBackBuffer();
+
+    void endDlaaFrame();
+
+    /// @brief Replaces the scene with a debug view
+    void drawDlaaView();
+
+    /// @brief Draws bars with the state of a frame into the back buffer
+    void drawDlaaState(D3D9Surface& backBuffer, const DlaaFrame& frame);
 
     // Fixed-function pipeline: device_fixed_function.cxx
 

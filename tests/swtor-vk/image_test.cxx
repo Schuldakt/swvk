@@ -309,6 +309,37 @@ void checkLifetime(test::Checker& checker) {
   checker.check(setup.finish(), "nothing is leaked");
 }
 
+/// @brief The handle and the views of an image that was created during a present can be used
+void checkPresenting(test::Checker& checker) {
+  Setup      setup;
+  const auto IsBound = []() -> bool {
+    return fake_memory::fromHandle<fake_memory::Image>(lastImage().handle).memory != nullptr;
+  };
+
+  setup.allocator->setPresenting(true);
+
+  {
+    const Rc<SwvkImage> Image = setup.create(colorImage(kSmall));
+    checker.check(!IsBound(), "an image is not bound to its memory during a present");
+    checker.check(Image->handle() == lastImage().handle && IsBound(), "asking for it binds it");
+  }
+
+  {
+    const Rc<SwvkImage>     Image = setup.create(colorImage(kSmall));
+    const Rc<SwvkImageView> View =
+      Image->createView(fullView(*Image, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_USAGE_SAMPLED_BIT));
+    checker.check(!IsBound(), "a view that nothing uses does not bind it");
+    checker.check(View->handle() != VK_NULL_HANDLE && IsBound(), "using the view does");
+  }
+
+  checker.check(fake_memory::state().images.size() == 2U, "both are destroyed after the present");
+
+  setup.allocator->setPresenting(false);
+  setup.allocator->performTimedTasks();
+  checker.check(fake_memory::state().images.empty(), "and not later");
+  checker.check(setup.finish(), "nothing is leaked");
+}
+
 /// @returns Whether creating an image throws the error of the backend
 auto failsToCreate(const Setup& setup) -> bool {
   try {
@@ -1572,6 +1603,7 @@ auto run() -> int {
   checkDefaults(checker);
   checkCreation(checker);
   checkLifetime(checker);
+  checkPresenting(checker);
   checkFailure(checker);
   checkFormatList(checker);
   checkArithmetic(checker);

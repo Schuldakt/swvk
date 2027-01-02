@@ -23,6 +23,7 @@
 #include <swtor-vk/compute.hxx>
 #include <swtor-vk/descriptor_heap.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/graphics.hxx>
 #include <swtor-vk/graphics_state.hxx>
 #include <swtor-vk/pipelayout.hxx>
@@ -488,6 +489,12 @@ void SwvkPipelineManager::addKnownPipelines(dakt::string_view text) {
   }
 }
 
+void SwvkPipelineManager::setSingleSampled(bool isSingleSampled) {
+  if (m_store != nullptr) {
+    m_workers.compileKnownPipelines(m_store->setSingleSampled(isSingleSampled));
+  }
+}
+
 void SwvkPipelineManager::compileNextKnownPipeline() {
   const auto Pipeline = m_store->takeNext();
 
@@ -593,6 +600,15 @@ void SwvkPipelineManager::addDrawWait(dakt::chrono::steady_clock::time_point sta
 
   m_stats.numDrawWaits  += 1U;
   m_stats.drawWaitTime  += Elapsed;
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    const int64t Time = dakt::chrono::nanoseconds(dakt::chrono::microseconds(Elapsed)).count();
+    pDiagnostics->addEvent(SwvkFrameEvent::kPipelineWait,
+                           SwvkFrameLog::now() - Time,
+                           0U,
+                           dakt::format("{} {}", reason, name));
+  }
 
   if (dakt::chrono::microseconds(Elapsed) >= kMinLoggedWait) {
     Logger::info(dakt::format("Frame {}: drawing waited {:.1f} ms for {}: {}",

@@ -10,11 +10,26 @@
 #include <core/config>
 
 #include <string>
+#include <string_view>
 
 #include <config/config.hxx>
 #include <vulkan/loader.hxx>
 
 DAKTLIB_BEGIN_NAMESPACE_SWVK
+
+/// @brief The model that NVIDIA's DLSS uses for DLAA
+enum class SwvkNgxPreset : uint8t {
+  /// In the options: the one that belongs to the game's own anti-aliasing setting. For the runtime:
+  /// whatever NVIDIA recommends, at the moment K.
+  kDefault,
+  kJ, ///< Like K, with less ghosting and more flicker
+  kK, ///< The recommended one
+  kL, ///< Sharper and more expensive
+  kM, ///< Between K and L
+};
+
+/// @returns The name of a preset, as in the option
+[[nodiscard]] auto presetName(SwvkNgxPreset preset) noexcept -> dakt::string_view;
 
 /// @brief Backend options
 ///
@@ -78,6 +93,10 @@ struct SwvkOptions {
     /// Allows full-screen exclusive mode on Windows
     bool allowFse                        = false;
 
+    /// Distance of the ticks of Windows' clock in milliseconds, for as long as there is a device. 0
+    /// leaves it alone. An experiment: it makes timed waits of the application shorter.
+    int32t timerPeriod                   = 0;
+
     /// Whether to enable tiler optimizations
     Tristate tilerMode                   = Tristate::kAuto;
 
@@ -107,6 +126,17 @@ struct SwvkOptions {
 
     /// Only devices whose name contains this text are used
     dakt::string deviceFilter;
+
+    /// Whether the device has to be ready for DLAA. This is the option @c d3d9.dlaa of the
+    /// frontend, which is needed here because it changes how the instance and the device are
+    /// created. Automatic is the same as on here: without NVIDIA's DLL, nothing is different.
+    Tristate enableNgx = Tristate::kAuto;
+
+    /// Folder of NVIDIA's nvngx_dlss.dll, if it is not next to the program
+    dakt::string ngxPath;
+
+    /// The model that DLAA uses, unless the game's own setting is to choose it
+    SwvkNgxPreset dlaaPreset = SwvkNgxPreset::kDefault;
 };
 
 DAKTLIB_END_NAMESPACE_SWVK

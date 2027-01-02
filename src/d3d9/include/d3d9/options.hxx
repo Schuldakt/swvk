@@ -23,6 +23,15 @@ enum class D3D9FloatEmulation : uint8t {
   kStrict   = 2,
 };
 
+/// @brief What the DLAA analysis shows on the screen, also without @c d3d9.dlaa
+enum class D3D9DlaaDebug : uint8t {
+  kNone   = 0U,
+  kDepth  = 1U, ///< Distance of every pixel instead of the scene, with the bars of @ref kState
+  kCamera = 2U, ///< The camera of every pixel instead of the scene, with the bars as well
+  kState  = 3U, ///< Bars over the picture: point found, sky camera, reset, error of the camera
+  kMotion = 4U, ///< The motion vectors instead of the scene, only while DLAA works, with the bars
+};
+
 /// @brief Frontend options
 struct D3D9Options {
     /// @brief Reads the options from a configuration
@@ -53,9 +62,11 @@ struct D3D9Options {
     /// Max shader model the device can support in the caps
     uint32t shaderModel;
 
-    /// Least anisotropy of samplers with a linear filter and mip maps, 16 by default
+    /// Least anisotropy of samplers with a linear filter and mip maps
     ///
-    /// The application can ask for more, but not for less. 0 and -1 leave it to the application.
+    /// The application can ask for more, but not for less. 0, the default, and -1 leave it to the
+    /// application: the option for texture filtering in the menu of the game asks for 1, 4, 8
+    /// or 16.
     /// @c D3D9DeviceEx::bindSampler has the exceptions.
     int32t samplerAnisotropy;
 
@@ -70,6 +81,13 @@ struct D3D9Options {
     /// a level. -0.25 makes them equal, measured with driver 621.47, and is the default for the
     /// proprietary driver. 0 turns it off, and is the default for all others.
     float anisotropyLodBias;
+
+    /// LOD bias of textures while DLAA works, on top of any other. -0.5 by default.
+    ///
+    /// DLAA collects details over several frames, so textures can be sharper than one frame could
+    /// show. NVIDIA recommends -1, and at most 0 for textures that flicker.
+    /// @c D3D9DeviceEx::bindSampler has the exceptions.
+    float dlaaLodBias;
 
     /// Max available memory override, in MiB
     ///
@@ -186,6 +204,30 @@ struct D3D9Options {
     /// Add an extra front buffer to make GetFrontBufferData() work correctly when the swapchain
     /// only has a single buffer
     bool extraFrontbuffer;
+
+    /// Replace multisampling with DLAA
+    ///
+    /// Automatic by default: on if NVIDIA's @c nvngx_dlss.dll is there, which only happens if the
+    /// user has copied it next to the program, and off without a word if not. See
+    /// @ref D3D9Dlaa::isWanted.
+    ///
+    /// Render targets and depth buffers with several samples really have one. The application still
+    /// sees the number that it asked for. The anti-aliasing setting of the game selects the model:
+    /// "Off" is no DLAA either. See @ref selectDlaaPreset.
+    Tristate dlaa;
+
+    /// Have NVIDIA's runtime make the picture, only with @ref dlaa
+    ///
+    /// Off is for debugging, and needs neither the runtime nor its DLL, which are not touched then.
+    /// Everything else stays, so the picture is that of a single sample, and moves with the jitter.
+    bool dlaaEvaluate;
+
+    /// @c depth, @c camera, @c state or @c motion, anything else for none
+    D3D9DlaaDebug dlaaDebug;
+
+    /// Number of frames after which the offsets of the scene start again, only with @ref dlaa. 0 to
+    /// draw the scene without offsets, for debugging.
+    uint32t dlaaJitterPhases;
 };
 
 DAKTLIB_END_NAMESPACE_SWVK

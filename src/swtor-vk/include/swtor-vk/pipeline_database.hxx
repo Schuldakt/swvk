@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <swtor-vk/graphics_state.hxx>
@@ -39,6 +40,16 @@ struct SwvkKnownPipeline {
 
     [[nodiscard]] auto            hash() const noexcept -> usize;
 };
+
+/// @brief Changes the state of a pipeline as if its targets had been created with one sample
+///
+/// The result is the state that a draw has if only the targets are different: one sample, and
+/// neither a sample mask nor alpha to coverage, which Direct3D 9 ignores without multisampling. The
+/// sample count of the rasterizer stays, since it comes from a render state of the application.
+/// @returns The state, unchanged if there are no more samples than one. Nothing for a state with
+///          alpha to coverage: a draw tests alpha instead, with a function that is not known here.
+[[nodiscard]] auto toSingleSampled(const SwvkGraphicsPipelineStateInfo& state) noexcept
+  -> dakt::optional<SwvkGraphicsPipelineStateInfo>;
 
 /// @brief Database of known pipelines
 ///
@@ -83,7 +94,17 @@ class SwvkPipelineDatabase {
     /// @returns Whether a known pipeline uses the shader
     [[nodiscard]] auto usesShader(const dakt::string& name) const -> bool;
 
+    /// @brief Sets whether multisampled targets really have one sample
+    ///
+    /// If so, @ref takeNext returns every pipeline as @ref toSingleSampled changes it. The entries
+    /// and the file stay as they are. Pipelines that were taken in the other form become available
+    /// again.
+    /// @returns The largest number of pipelines that have become available
+    [[nodiscard]] auto setSingleSampled(bool isSingleSampled) -> usize;
+
     /// @brief Takes the available pipeline that was used the earliest
+    ///
+    /// Never returns the same one twice.
     /// @returns The pipeline, or nothing if none is left
     [[nodiscard]] auto takeNext() -> dakt::optional<SwvkKnownPipeline>;
 
@@ -139,15 +160,20 @@ class SwvkPipelineDatabase {
     /// Keeps the order of writes, and is taken before the other one
     Mutex   m_save_mutex;
 
-    uint32t m_session  = 1U;
-    bool    m_changed  = false;
+    uint32t m_session        = 1U;
+    bool    m_changed        = false;
     /// Number of pipelines that were used in this session
-    usize m_used_count = 0U;
+    usize m_used_count       = 0U;
+    /// See @ref setSingleSampled
+    bool m_is_single_sampled = false;
 
     /// Entries are only ever added, and stay where they are
     dakt::deque<Entry>                                                m_entries;
     dakt::unordered_map<SwvkKnownPipeline, uint32t, SwvkHash, SwvkEq> m_lookup;
     dakt::unordered_map<dakt::string, Shader>                         m_shaders;
+
+    /// What @ref takeNext has returned
+    dakt::unordered_set<SwvkKnownPipeline, SwvkHash, SwvkEq> m_taken;
 
     /// Available pipelines, the first one on top
     dakt::priority_queue<uint32t, dakt::vector<uint32t>, dakt::greater<>> m_available;

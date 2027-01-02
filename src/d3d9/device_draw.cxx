@@ -285,6 +285,10 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::Clear(
     return D3D_OK;
   }
 
+  if (m_dlaa != nullptr) [[unlikely]] {
+    observeDlaaClear(flags);
+  }
+
   const ClearValues Values = {
    .color = dakt::bit_cast<VkClearValue>(unpackColor(color)),
    .depth = dakt::bit_cast<VkClearValue>(
@@ -480,6 +484,11 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::DrawIndexedPrimitive(D3DPRIMITIVETYPE type,
 
   const D3D9PerDrawUpload Uploaded = uploadPerDrawData(range);
   prepareDraw(type, !Uploaded.vertices, !Uploaded.indices);
+
+  if (m_dlaa != nullptr && m_dlaa->isObject && !Uploaded.vertices && !Uploaded.indices)
+    [[unlikely]] {
+    observeDlaaObject(type, range);
+  }
 
   const VkDrawIndexedIndirectCommand Draw = {
    .indexCount    = range.indexCount,
@@ -835,6 +844,10 @@ auto D3D9DeviceEx::uploadPerDrawData(D3D9DrawRange& range) -> D3D9PerDrawUpload 
 void D3D9DeviceEx::prepareDraw(D3DPRIMITIVETYPE primitiveType,
                                bool             uploadVertices,
                                bool             uploadIndices) {
+  if (m_dlaa != nullptr) [[unlikely]] {
+    observeDlaaDraw();
+  }
+
   // Need to update texture masks for FFPS early so that we properly track hazards
   if (!useProgrammablePs() && m_dirty.test(kFfPixelShader)) [[unlikely]] {
     updateFixedFunctionPs();
@@ -845,8 +858,14 @@ void D3D9DeviceEx::prepareDraw(D3DPRIMITIVETYPE primitiveType,
     emitFeedbackLoopBarriers();
   }
 
-  const uint32t UsedSamplers = psShaderMasks().samplerMask | vsShaderMasks().samplerMask;
-  const uint32t UsedTextures = m_texture_slot_tracking.bound & UsedSamplers;
+  const D3D9ShaderMasks PsMasks      = psShaderMasks();
+  const D3D9ShaderMasks VsMasks      = vsShaderMasks();
+  const uint32t         UsedSamplers = PsMasks.samplerMask | VsMasks.samplerMask;
+  const uint32t         UsedTextures = m_texture_slot_tracking.bound & UsedSamplers;
+
+  if (m_dlaa_lod_bias != 0.0F) [[unlikely]] {
+    trackExplicitLod(PsMasks.explicitLodMask | VsMasks.explicitLodMask, UsedTextures);
+  }
 
   prepareResources(UsedTextures, uploadVertices, uploadIndices);
   prepareState(UsedSamplers);
@@ -995,7 +1014,7 @@ void D3D9DeviceEx::prepareShaders(uint32t usedTextures) {
   }
 
   if (useProgrammablePs()) [[likely]] {
-    updateShaderConstants(D3D9ShaderType::kPixelShader);
+    updatePixelShaderConstants();
 
     dirty = m_spec_data.setPsBoolConstants(
               m_state.psConsts->bConsts[0U]

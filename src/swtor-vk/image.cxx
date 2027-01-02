@@ -168,7 +168,9 @@ SwvkImage::SwvkImage(SwvkDevice*                device,
     m_info.layout = VK_IMAGE_LAYOUT_GENERAL;
   }
 
-  Rc<SwvkResourceAllocation> storage = allocateStorage();
+  // Every use of a new image goes through its handle or a view, and those bind it to its memory
+  Rc<SwvkResourceAllocation> storage =
+    createStorage(SwvkImageUsageInfo(), SwvkAllocationModes(), true);
 
   if (storage == nullptr) {
     throw SwvkError("SwvkImage: Failed to allocate memory for image");
@@ -262,6 +264,12 @@ auto SwvkImage::allocateStorage() -> Rc<SwvkResourceAllocation> {
 
 auto SwvkImage::allocateStorageWithUsage(const SwvkImageUsageInfo& usageInfo,
                                          SwvkAllocationModes mode) -> Rc<SwvkResourceAllocation> {
+  return createStorage(usageInfo, mode, false);
+}
+
+auto SwvkImage::createStorage(const SwvkImageUsageInfo& usageInfo,
+                              SwvkAllocationModes       mode,
+                              bool canDeferBind) -> Rc<SwvkResourceAllocation> {
   VkImageCreateInfo imageInfo = getImageCreateInfo(usageInfo);
 
   // Set up view format list so that drivers can better enable compression. Skip for planar formats
@@ -297,6 +305,7 @@ auto SwvkImage::allocateStorageWithUsage(const SwvkImageUsageInfo& usageInfo,
   allocationInfo.resourceCookie = cookie();
   allocationInfo.properties     = m_memory_flags;
   allocationInfo.mode           = mode;
+  allocationInfo.canDeferBind   = canDeferBind;
 
   if (m_info.transient != VK_FALSE) {
     allocationInfo.mode.set(SwvkAllocationMode::kNoDedicated);

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <exception>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <utility>
 
@@ -23,10 +24,12 @@
 #include <d3d9/constant_buffer.hxx>
 #include <d3d9/device.hxx>
 #include <d3d9/device_child.hxx>
+#include <d3d9/dlaa.hxx>
 #include <d3d9/include.hxx>
 #include <d3d9/known_pipelines.hxx>
 #include <d3d9/shader_resource_mapping.hxx>
 #include <d3d9/state.hxx>
+#include <d3d9/timed_device.hxx>
 #include <log/log.hxx>
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/access.hxx>
@@ -35,8 +38,11 @@
 #include <swtor-vk/context.hxx>
 #include <swtor-vk/cs.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_calls.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
 #include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/memory.hxx>
+#include <swtor-vk/ngx_api.hxx>
 #include <swtor-vk/paged_resource.hxx>
 #include <swtor-vk/staging.hxx>
 #include <sync/signal.hxx>
@@ -67,7 +73,11 @@ auto makeConstantBuffers(D3D9DeviceEx& device, dakt::index_sequence<Index...> /*
 } // namespace
 
 auto getDeviceInterface(D3D9DeviceEx* device) noexcept -> IDirect3DDevice9Ex* {
-  return device;
+  return device->getInterface();
+}
+
+auto getFrameDiagnostics(const D3D9DeviceEx* device) noexcept -> SwvkFrameDiagnostics* {
+  return device->getSwvkDevice()->diagnostics();
 }
 
 void D3D9VbSlotTracking::markNeedsUpload(
@@ -80,17 +90,21 @@ void D3D9VbSlotTracking::markNeedsUpload(
   }
 }
 
-D3D9DeviceEx::D3D9DeviceEx(D3D9Adapter&   adapter,
-                           D3DDEVTYPE     deviceType,
-                           HWND           focusWindow,
-                           DWORD          behaviorFlags,
-                           Rc<SwvkDevice> device)
+D3D9DeviceEx::D3D9DeviceEx(D3D9Adapter&                 adapter,
+                           D3DDEVTYPE                   deviceType,
+                           HWND                         focusWindow,
+                           DWORD                        behaviorFlags,
+                           Rc<SwvkDevice>               device,
+                           dakt::unique_ptr<SwvkNgxApi> ngxApi)
     : m_options(device->adapter().ptr(), device->instance()->config())
     , m_device_type(deviceType)
     , m_window(focusWindow)
     , m_behavior_flags(behaviorFlags)
     , m_adapter(&adapter)
     , m_device(dakt::move(device))
+    , m_dlaa(D3D9Dlaa::isNeeded(m_options, m_device->instance()->ngxLibrary().has_value())
+               ? dakt::make_unique<D3D9Dlaa>(m_device, m_options, dakt::move(ngxApi))
+               : nullptr)
     , m_ff_modules(m_options.forceSampleRateShading)
     , m_constant_buffers(
         makeConstantBuffers(*this, dakt::make_index_sequence<kD3D9ConstantBufferCount>()))
@@ -115,6 +129,12 @@ D3D9DeviceEx::D3D9DeviceEx(D3D9Adapter&   adapter,
 
   synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
 
+  // The known pipelines and all images depend on the answer
+  if (m_dlaa != nullptr) [[unlikely]] {
+    startDlaa();
+    applyDlaaActivity(m_dlaa != nullptr && m_dlaa->isActive());
+  }
+
   // Before the first shader, so that nothing else is compiled before them
   m_device->addKnownPipelines(getKnownPipelines());
 
@@ -126,6 +146,11 @@ D3D9DeviceEx::D3D9DeviceEx(D3D9Adapter&   adapter,
   }
 
   initState();
+
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    m_timed_device = dakt::make_unique<D3D9TimedDevice>(*this, *pDiagnostics);
+  }
 }
 
 D3D9DeviceEx::~D3D9DeviceEx() {
@@ -139,10 +164,22 @@ D3D9DeviceEx::~D3D9DeviceEx() {
     synchronizeCsThread(SwvkCsThread::kSynchronizeAll);
 
     m_device->waitForIdle();
+
+    if (m_dlaa != nullptr) [[unlikely]] {
+      stopDlaa();
+    }
   } catch (...) {
     // The CS thread may still use the members
     dakt::terminate();
   }
+}
+
+auto D3D9DeviceEx::getInterface() noexcept -> IDirect3DDevice9Ex* {
+  if (m_timed_device != nullptr) [[unlikely]] {
+    return m_timed_device.get();
+  }
+
+  return this;
 }
 
 auto STDMETHODCALLTYPE D3D9DeviceEx::QueryInterface(REFIID riid, void** ppvObject) -> HRESULT {
@@ -159,7 +196,7 @@ auto STDMETHODCALLTYPE D3D9DeviceEx::QueryInterface(REFIID riid, void** ppvObjec
       || riid
       == __uuidof(IDirect3DDevice9)
       || (bExtendedId && isExtended())) {
-    *ppvObject = ref<IDirect3DDevice9Ex>(this);
+    *ppvObject = ref(getInterface());
     return S_OK;
   }
 
@@ -195,7 +232,8 @@ auto D3D9DeviceEx::lockBuffer(D3D9CommonBuffer& buffer,
                               UINT              sizeToLock,
                               void**            data,
                               DWORD             flags) -> HRESULT {
-  const auto Lock = lockDevice();
+  const auto Timer = timeCall(SwvkFrameCall::kLockBuffer);
+  const auto Lock  = lockDevice();
 
   if (data == nullptr) [[unlikely]] {
     return D3DERR_INVALIDCALL;
@@ -320,6 +358,7 @@ void D3D9DeviceEx::flushBuffer(D3D9CommonBuffer& buffer) {
 
   const D3D9Range       Range = buffer.dirtyRange();
   const D3D9BufferSlice Slice = allocStagingBuffer(Range.length());
+  noteUpload(SwvkFrameUpload::kBuffer, Range.length());
   dakt::memcpy(
     Slice.mapPtr, offsetPointer(buffer.getMappedSlice()->mapPtr(), Range.min), Range.length());
 
@@ -338,7 +377,8 @@ void D3D9DeviceEx::flushBuffer(D3D9CommonBuffer& buffer) {
 }
 
 auto D3D9DeviceEx::unlockBuffer(D3D9CommonBuffer& buffer) -> HRESULT {
-  const auto Lock = lockDevice();
+  const auto Timer = timeCall(SwvkFrameCall::kUnlockBuffer);
+  const auto Lock  = lockDevice();
 
   if (buffer.decrementLockCount() != 0U) {
     return D3D_OK;
@@ -507,6 +547,13 @@ auto D3D9DeviceEx::allocStagingBuffer(VkDeviceSize size) -> D3D9BufferSlice {
   result.slice  = m_staging_buffer.alloc(size);
   result.mapPtr = result.slice.mapPtr(0U);
   return result;
+}
+
+void D3D9DeviceEx::noteUpload(SwvkFrameUpload upload, VkDeviceSize size) const noexcept {
+  if (SwvkFrameDiagnostics* pDiagnostics = m_device->diagnostics(); pDiagnostics != nullptr)
+    [[unlikely]] {
+    pDiagnostics->addUpload(upload, size);
+  }
 }
 
 void D3D9DeviceEx::throttleAllocation() {

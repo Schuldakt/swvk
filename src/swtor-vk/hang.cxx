@@ -166,7 +166,7 @@ void SwvkCheckpointBuffer::printHangInfo() {
         logHangCommands(queue, HangTop, HangBottom);
       }
     }
-  } else {
+  } else if (!m_checkpoints.empty()) {
     Logger::error("Cannot determine hang location.");
   }
 
@@ -350,6 +350,7 @@ void SwvkCheckpointBuffer::logDeviceFaults() {
   }
 
   if (faultCount == 0U) {
+    Logger::error("The driver reports no fault.");
     return;
   }
 
@@ -376,6 +377,9 @@ void SwvkCheckpointBuffer::logDeviceFaults() {
     if ((fault.flags & VK_DEVICE_FAULT_FLAG_MEMORY_ADDRESS_KHR) != 0U) {
       Logger::error(
         str::format("- Memory address: ", faultAddressToString(fault.faultAddressInfo)));
+      Logger::error("  "
+                    + m_device->memoryAllocator().describeAddress(
+                      fault.faultAddressInfo.reportedAddress));
     }
 
     if ((fault.flags & VK_DEVICE_FAULT_FLAG_INSTRUCTION_ADDRESS_KHR) != 0U) {
@@ -423,7 +427,13 @@ void SwvkCheckpointBuffer::dumpDeviceFaultInfo() {
 
   dakt::string path = env::getEnvVar("SWVK_LOG_PATH");
 
-  if (!path.empty() && path.back() != '/') {
+  // Like the log, no file is written unless the user names a directory for it
+  if (path.empty() || path == "none") {
+    Logger::error("Device fault debug info is not written: SWVK_LOG_PATH is not set");
+    return;
+  }
+
+  if (path.back() != '/') {
     path += '/';
   }
 

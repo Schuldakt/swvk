@@ -11,12 +11,14 @@
 #include <core/flags>
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include <config/config.hxx>
 #include <rc/rc.hxx>
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/adapter.hxx>
+#include <swtor-vk/ngx_library.hxx>
 #include <swtor-vk/options.hxx>
 #include <vulkan/loader.hxx>
 #include <vulkan/util.hxx>
@@ -37,6 +39,9 @@ struct SwvkInstanceExtensionInfo {
       vk::makeExtension(VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME);
     VkExtensionProperties extSwapchainColorSpace =
       vk::makeExtension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME);
+    /// Only for NVIDIA's NGX, which needs it by name although it is a part of Vulkan 1.1
+    VkExtensionProperties khrGetPhysicalDeviceProperties2 =
+      vk::makeExtension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
     VkExtensionProperties khrGetSurfaceCapabilities2 =
       vk::makeExtension(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
     VkExtensionProperties khrSurface = vk::makeExtension(VK_KHR_SURFACE_EXTENSION_NAME);
@@ -45,7 +50,7 @@ struct SwvkInstanceExtensionInfo {
 };
 
 /// @brief Number of entries in @ref SwvkInstanceExtensionInfo
-inline constexpr usize kInstanceExtensionCount = 6U;
+inline constexpr usize kInstanceExtensionCount = 7U;
 
 /// @brief Debug flags, selected with the environment variable @c SWVK_DEBUG
 enum class SwvkDebugFlag : uint8t {
@@ -112,6 +117,12 @@ class SwvkInstance : public RcObject {
 
     [[nodiscard]] auto debugFlags() const noexcept -> SwvkDebugFlags { return m_debug_flags; }
 
+    /// @returns The DLL for DLAA. Nothing if DLAA is off, if SWVK was built without it, or if there
+    ///          is no DLL. The instance and its devices are then created as if there was no DLAA.
+    [[nodiscard]] auto ngxLibrary() const noexcept -> const dakt::optional<SwvkNgxLibrary>& {
+      return m_ngx_library;
+    }
+
     /// @brief Never destroys the Vulkan instance if this is the first call in the process
     ///
     /// Nvidia's driver has a thread that all instances of the process share. It starts with the
@@ -127,6 +138,7 @@ class SwvkInstance : public RcObject {
   private:
     Config                        m_config;
     SwvkOptions                   m_options;
+    dakt::optional<SwvkNgxLibrary> m_ngx_library;
 
     Rc<vk::LibraryFn>             m_vkl;
     Rc<vk::InstanceFn>            m_vki;
@@ -141,6 +153,7 @@ class SwvkInstance : public RcObject {
     [[nodiscard]] auto            initVulkanInstance(SwvkInstanceFlags flags) -> bool;
     [[nodiscard]] auto            initAdapters() -> bool;
 
+    void                          initNgxLibrary();
     void                          initSupportedExtensions();
     void                          initDebugFlags();
     void                          initDebugMessenger();

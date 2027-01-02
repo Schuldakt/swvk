@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include <d3d9/constant_copy.hxx>
@@ -28,12 +29,15 @@ DAKTLIB_BEGIN_NAMESPACE_SWVK
 
 namespace {
 
-namespace sm3                            = dxbc_spv::sm3;
+namespace sm3                              = dxbc_spv::sm3;
 
 /// Shader model of pixel shaders with declared inputs
-constexpr uint32t kDeclaredInputsVersion = 3U;
+constexpr uint32t kDeclaredInputsVersion   = 3U;
 /// Dwords in a constant register
-constexpr uint32t kDwordsPerConstant     = 4U;
+constexpr uint32t kDwordsPerConstant       = 4U;
+
+/// Name of a constant that every version of FXAA 3.11 has
+constexpr dakt::string_view kFxaaThreshold = "fxaaQualityEdgeThresholdMin";
 
 /// @brief Bit mask that grows with the highest bit
 class ConstantMask {
@@ -159,7 +163,8 @@ D3D9ShaderAnalysis::D3D9ShaderAnalysis(const dxbc_spv::util::ByteReader& code, b
 
   // Shift up these sampler bits so we can just do an or per-draw in the device
   if (!isPixelShader()) {
-    m_used_samplers <<= kFirstVsSamplerSlot;
+    m_used_samplers         <<= kFirstVsSamplerSlot;
+    m_explicit_lod_samplers <<= kFirstVsSamplerSlot;
   }
 
   m_length = parser.getByteOffset();
@@ -172,6 +177,10 @@ void D3D9ShaderAnalysis::handleInstruction(const sm3::Instruction& op, ConstantU
     for (const sm3::ConstantInfo& info : Table.entries()) {
       if (info.registerSet == sm3::ConstantType::kFloat4) {
         usage.floatTableEnd = dakt::max(usage.floatTableEnd, info.index + info.count);
+
+        if (isPixelShader() && info.name == kFxaaThreshold) {
+          m_fxaa_threshold = info.index;
+        }
       }
     }
 
@@ -194,6 +203,10 @@ void D3D9ShaderAnalysis::handleInstruction(const sm3::Instruction& op, ConstantU
 
   if (const auto Sampler = findSampler(op, m_shader_info); Sampler) {
     m_used_samplers |= registerBit(*Sampler);
+
+    if (op.getOpCode() == sm3::OpCode::kTexLdl) {
+      m_explicit_lod_samplers |= registerBit(*Sampler);
+    }
   }
 
   if (op.hasImm()) {

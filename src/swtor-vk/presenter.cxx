@@ -23,7 +23,10 @@
 #include <log/log.hxx>
 #include <rc/rc_ptr.hxx>
 #include <swtor-vk/device.hxx>
+#include <swtor-vk/frame_diagnostics.hxx>
+#include <swtor-vk/frame_log.hxx>
 #include <swtor-vk/image.hxx>
+#include <swtor-vk/memory.hxx>
 #include <swtor-vk/presenter.hxx>
 #include <sync/signal.hxx>
 #include <util/env.hxx>
@@ -401,14 +404,21 @@ auto Presenter::waitForPendingPresent(ConditionVariable::Lock& lock) -> VkResult
 }
 
 auto Presenter::acquireVulkanImage(uint64t timeoutNs) -> VkResult {
-  PresenterSync& sync = m_semaphores.at(m_frame_index);
+  PresenterSync& sync   = m_semaphores.at(m_frame_index);
 
-  if (!waitForSwapchainFence(sync, timeoutNs)) {
+  const int64t   Start  = SwvkFrameLog::now();
+  const bool     bReady = waitForSwapchainFence(sync, timeoutNs);
+  const int64t   Ready  = SwvkFrameLog::now();
+  m_call_times.fence    = Ready - Start;
+
+  if (!bReady) {
     return VK_TIMEOUT;
   }
 
-  return m_vkd->vkAcquireNextImageKHR(
+  const VkResult Status = m_vkd->vkAcquireNextImageKHR(
     m_vkd->device(), m_swapchain, timeoutNs, sync.acquire, VK_NULL_HANDLE, &m_image_index);
+  m_call_times.acquire = SwvkFrameLog::now() - Ready;
+  return Status;
 }
 
 auto Presenter::acquireNextImage(PresenterSync& sync, Rc<SwvkImage>& image) -> VkResult {
@@ -634,7 +644,15 @@ auto Presenter::presentImage(uint64t frameId) -> VkResult {
     fenceInfo.pNext = dakt::exchange(info.pNext, &fenceInfo);
   }
 
-  const VkResult Status  = m_vkd->vkQueuePresentKHR(m_device->queues().graphics.queueHandle, &info);
+  // Other threads must not do anything meanwhile that the driver would let them wait for
+  SwvkMemoryAllocator& allocator = m_device->objects().memoryManager();
+  allocator.setPresenting(true);
+
+  const int64t   Start  = SwvkFrameLog::now();
+  const VkResult Status = m_vkd->vkQueuePresentKHR(m_device->queues().graphics.queueHandle, &info);
+  m_call_times          = {.present = SwvkFrameLog::now() - Start};
+
+  allocator.setPresenting(false);
 
   // Maintain valid state if presentation succeeded, even if we want to recreate the swapchain.
   currSync.fenceSignaled = willSignalFence(Status);
@@ -834,7 +852,9 @@ auto Presenter::queryPresentTiming() -> PresenterTimingFeedback {
 }
 
 auto Presenter::recreateSwapChain() -> VkResult {
-  VkResult status = VK_SUCCESS;
+  const SwvkFrameEventTimer Timer(m_device->diagnostics(), SwvkFrameEvent::kSwapChain, "");
+
+  VkResult                  status = VK_SUCCESS;
 
   if (m_swapchain != VK_NULL_HANDLE) {
     destroySwapchain();

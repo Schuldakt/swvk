@@ -25,13 +25,15 @@ and reading the file. Key names are spelled as they appear in the file.
 - "Enhanced Shadows" is screen-space ambient occlusion (`EnableSSAO`), not a shadow map
   setting.
 - "Shader Complexity" writes two keys together: `AllowColorRemapping` and `ShaderSet`.
-- "Character Texture Atlasing" High (`AtlasQuality = 0`) is the low-detail choice: in the
-  first capture, taken with 0, only the small atlases (body 512x256, head 256x256) were
-  filled. See `docs/TEXTURE_DETAIL_PROBE.md`.
+- "Character Texture Atlasing" High (`AtlasQuality = 0`): every capture was taken with it.
+  Most characters get the small atlases (body 512x256, head 256x256); in the Fleet capture
+  a few also fill large ones (body 2048x1024, head 1024x1024). What earns a character a
+  large set is not known. See `docs/TEXTURE_DETAIL_PROBE.md`.
 - `TextureQuality = 0` is High, which agrees with the probe: world textures arrive at the
   full size of the files.
 - `AntiAliasingLevel`: 3 is a 4x multisampled back buffer, 4 is the same plus FXAA in the last
-  full-screen pass. 2 is FXAA alone, inferred from the second capture. See "Anti-aliasing levels"
+  full-screen pass. 2 is FXAA alone, without multisampling:
+  `apitrace/swtor.AA.Medium.trace` starts at Very High and has one `Reset` to it, in frame 1594. See "Anti-aliasing levels"
   in `docs/SWTOR_API_TRACE.md`.
 - Every change of these options makes the DX9 client call `Reset`
   (`docs/SWTOR_API_TRACE.md`, "Second capture").

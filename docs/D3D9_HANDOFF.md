@@ -509,7 +509,7 @@ upstream does on a graphics card that cannot do it.
 
 ### Anisotropic filtering
 
-`d3d9.samplerAnisotropy` is the least anisotropy of a sampler, 16 by default. `makeSamplerKey` takes the larger one of the
+`d3d9.samplerAnisotropy` is the least anisotropy of a sampler, 0 by default since 2026-12-28 (16 in version 1.0.0). `makeSamplerKey` takes the larger one of the
 option and of what the game asks for. **0 and -1 leave it to the game.** Upstream's default is -1, its value replaces that of the
 game, and 0 turns the filtering off there. The option does nothing for:
 
@@ -683,15 +683,15 @@ presenter logged a warning for each swap chain, which the test counts as a failu
 
 **Rules of the port.** Those marked with * differ from upstream:
 
-- * A refresh rate of 0 or 1 from Windows is unknown, and always 0 for the application. No rate is made up. Only `GetRasterStatus` needs a number and takes 60 Hz.
-- * If Windows does not know the current mode, `GetAdapterDisplayMode` and `GetDisplayMode` answer with the mode of the desktop, or else with the size of the
+- - A refresh rate of 0 or 1 from Windows is unknown, and always 0 for the application. No rate is made up. Only `GetRasterStatus` needs a number and takes 60 Hz.
+- - If Windows does not know the current mode, `GetAdapterDisplayMode` and `GetDisplayMode` answer with the mode of the desktop, or else with the size of the
   monitor and a rate of 0 (`queryDisplayMode()`). They only fail without any monitor.
-- * Without any display there still is one adapter, on the primary monitor of the moment. `Direct3DCreate9` works, the list of modes is empty, and it is read again
+- - Without any display there still is one adapter, on the primary monitor of the moment. `Direct3DCreate9` works, the list of modes is empty, and it is read again
   as long as it is empty.
 - Windowed `CreateDevice`, `Reset` and `Present` ask for no mode. Full screen with a mode that is not available gives `D3DERR_INVALIDCALL`; the device can be reset afterwards.
-- * An unknown rate limits nothing: 1 Hz in full screen mode would have set a limit of one frame per second. `Reset` asks for the rate and the monitor again.
-- * If the driver does not know the rate, it gets no target times for frames; our own limiter goes on. The log says so as information, not as a warning.
-- * **Nothing waits forever for the display.** With vertical synchronization the presenter waited without a limit for a frame to be shown, for an image, and for the
+- - An unknown rate limits nothing: 1 Hz in full screen mode would have set a limit of one frame per second. `Reset` asks for the rate and the monitor again.
+- - If the driver does not know the rate, it gets no target times for frames; our own limiter goes on. The log says so as information, not as a warning.
+- - **Nothing waits forever for the display.** With vertical synchronization the presenter waited without a limit for a frame to be shown, for an image, and for the
   fence of a present, so a display that shows nothing would stop the game in `Present`. Now it gives up after 1 s, and after 50 ms until the display is back. If there is no
   image, the frame is left out. Only the destruction of a swap chain still waits for its fences without a limit, because Vulkan requires it.
 - Not handled: nothing listens to `WM_DISPLAYCHANGE`. A lost surface or a swap chain that is out of date is created again with the next frame.
@@ -802,7 +802,7 @@ python -I tools/swtor/replay_trace.py --dll <d3d9.dll> --work <folder> --trace a
   that, sets `SWVK_FORCE_WINDOWED=1` too, and ends the replay if the display mode changes, which it asks for 50 times a second. It never did, with either
   DLL. So exclusive full screen itself is still not tested.
 - The script knows the frames of this trace and of the two anti-aliasing captures: 1, 12 and 150 after each reset, and 30 others. It sets
-  `d3d9.samplerAnisotropy = 0`, because our default of 16 filters more than the game asks for, and Microsoft's picture does not have that.
+  `d3d9.samplerAnisotropy = 0`, because our default at that time, 16, filtered more than the game asks for, and Microsoft's picture does not have that.
 - **Validation:** the whole trace, all resets included, with synchronization validation, a Debug build and descriptor heaps: 223,364 times the known warning
   `Undefined-Value-ShaderOutputNotConsumed-DynamicRendering`, 113 MB, nothing else. As before, the layer crashes when the process ends.
 
@@ -1529,11 +1529,280 @@ present alone: 1.05 and 1.02 ms, presented after 1.93 and 1.94 ms).
 - `SWVK_FRAME_LOG=<file>`: every frame, tab-separated. Also when `swvk-cs`, the present and the GPU were done, why commands were submitted, the longest wait, and in every eighth frame the time in indexed draws, the two probes (`clock`, `cache`), kernel time and page faults.
   To tell the causes apart: `clock` up means a slower processor, `cache` up means memory, `draws` up alone means us, `page_faults` the system, and a low `cycles` against `wall_cycles` means waiting.
 
-**Open:** the remaining 1.0 ms of each present blocks textures that are created during it. Binding the memory on `swvk-cs` instead of the thread of the game would end that, but it is a change of image creation. All of this is from replays in a hidden window;
+**Open then:** the remaining 1.0 ms of each present blocks textures that are created during it. Solved on 2026-12-29, see "Textures during a present". All of this is from replays in a hidden window;
 in the visible window of `tools/demo/d3d9_window` a present took 0.1 ms, but with a trivial scene at 6,000 frames per second, where the GPU is never behind and runs at full clock. **So how much of this the real game gains is not known.** The part that waits for the GPU
 should be there too; `SWVK_FRAME_LOG` in the game would show it (`presented` minus `executed`, and `wait_creation`).
 
 Raw data and scripts: `build-pace-rel/timing` (`bench.py` runs any number of DLLs in turn, `cmp.py`, `med.py`, `ev.py`, `seg.py` and `slowstacks.py` evaluate), which git ignores.
+
+### Frame-time diagnostics
+
+Finds out whose fault a hitch is: a single frame of 20 to 50 ms among frames of 6. `<swtor-vk/frame_diagnostics.hxx>` records, `<d3d9/timed_device.hxx>` measures the calls, and
+`tools/swtor/analyze_hitches.py` says in plain language what the file shows. Nothing is recorded or written unless `SWVK_HITCH_LOG` is set.
+
+| Variable | Meaning |
+| --- | --- |
+| `SWVK_HITCH_LOG` | File for the records. The switch for everything here. New sessions are added at the end of the file. |
+| `SWVK_HITCH_KEY` | Key of the marker: `pause` (default), `scroll`, `insert`, `f1` to `f24`, `none`, or a virtual key code such as `0x13` |
+| `SWVK_HITCH_MIN_MS` | Shortest hitch in milliseconds, 20 by default |
+| `SWVK_HITCH_FACTOR` | Shortest hitch, relative to the median of the 120 frames before, 2.5 by default |
+
+**How to use it in the game**
+
+1. Set `SWVK_HITCH_LOG`, for example to `C:\swvk-logs\hitches.jsonl` (the folder has to exist), and start the game from the same place, so that it gets the variable.
+2. Play. Press **Pause** right after a hitch that you feel. It is not known whether the game uses this key for anything. If it does, or the keyboard has none, set `SWVK_HITCH_KEY`, for example to `f11`
+   (one that is not bound in the game's own list of keys).
+3. `python -I tools/swtor/analyze_hitches.py C:\swvk-logs\hitches.jsonl`. `--list 30` describes more hitches one by one, `--session 2` or `--session all` takes other sessions of the file, and
+   `--frame-log <file>` adds the totals of a `SWVK_FRAME_LOG` of the same session.
+
+**A hitch** is a frame that takes at least `SWVK_HITCH_MIN_MS` and at least `SWVK_HITCH_FACTOR` times the median of the 120 frames before it. The first 120 frames have no median and are never hitches.
+A frame goes from one Present to the next, exactly as in `SWVK_FRAME_LOG`, and has the same number.
+
+**What is kept:** the last 600 frames in memory. A hitch writes itself and the 10 frames before and after it. The marker writes all that is in memory, and the next 60 frames. Apart from that there is one line per minute.
+The file does not grow beyond 512 MiB per session.
+
+**How it works**
+
+- With the switch, the application gets a `D3D9TimedDevice` wherever it would get the device. It forwards each of the 131 methods and measures them with the processor's time stamp counter. `D3D9DeviceEx` itself stays
+  `final` and does not know about it. **Without the switch the object does not exist**, so a call to the device has no check at all.
+- Other objects do have one check of a pointer in each call that is measured: locks of buffers and textures, `GetDC`, queries, state blocks, `Present` of a swap chain, and the last `Release` of an object.
+- Calls within a call belong to the outer one. Only the thread that presents is measured, calls of other threads are counted. Objects, uploads and memory are recorded on every thread.
+- The threads that a frame waits for only fill memory. A thread of its own, `swvk-hitches`, with the lowest priority, looks for hitches ten times a second and writes.
+- The key is asked for with `GetAsyncKeyState` once per Present, and only counts while a window of the game has the focus. There are no hooks, and nothing is done to the input.
+
+**The file** has one JSON object per line. `type` is one of these:
+
+- `start`: `clock` (date and time), `device` and `driver` (graphics card), the limits, and `kinds`, the kind of each call.
+- `frame`: see below.
+- `marker`: `frame`, `t` and `clock` of a press of the key.
+- `summary`: once per minute and at the end: `seconds`, `frames`, `hitches`, `p50`, `p95`, `p99`, `p999` and `max` of the frame times in milliseconds. `timer_period` is what `NtQueryTimerResolution` says,
+  **for all of Windows**, and `shortest_wait` how long a `Sleep(1)` in this process really took (median of 5). Only the second one tells what the game gets: a program that had not asked for a fine timer was told 1.0 ms and slept for 13.
+- `stall`: a thread that was away for 8 ms or more, see "Who the thread waited for".
+- `modules`: name and size in memory of every module of the process, without folders. Once, before the first stall. Modules that are loaded later come in another such line after the summary of the minute.
+
+| Field of a frame | Meaning. Times are in milliseconds, unless something else is said. |
+| --- | --- |
+| `frame`, `t` | Number, and its end in seconds since the first one |
+| `ms`, `median` | Its time, and the median of the 120 before |
+| `hitch`, `marker` | Only there if true |
+| `dll`, `game` | Time inside of our DLL and outside of it, on the thread that presents |
+| `running` | Processor time of that thread. The rest of `ms` it was waiting, or Windows ran something else. |
+| `calls` | Number and time of every method that was called. A Present that began in the frame before has time here, but does not count. |
+| `waits` | Number and time of our own waits by cause, as in `SWVK_FRAME_LOG`. They are part of `calls`. |
+| `gaps` | The two longest times between two calls: `ms`, `at` (since the begin of the frame), and the calls `after` and `before` which it was |
+| `longest_call` | Name, time and begin of the longest single call |
+| `upload_buffer`, `upload_texture` | Bytes copied for the GPU |
+| `sums` | For each kind of event: number, bytes, time |
+| `events` | The first 128 of them: `what`, `at`, `ms`, `bytes`, `thread` (`game` is the one that presents), and `text`: size, levels and format of a texture, names of the shaders of a pipeline (hashes) |
+| `page_faults` | Of the whole process |
+| `other_thread_calls` | Calls to the device and its objects from other threads, also those within a call |
+| `other_calls` | The same by thread and method: `thread` (number, as in `threads` of a stall), `name`, `count`, `ms`, and `at` and `until`, the begin of the first and the end of the last one since the begin of the frame |
+| `processor`, `backlog` | Logical processor at the end; chunks that `swvk-cs` had not executed |
+| `executed`, `presented`, `completed` | When `swvk-cs`, the present and the GPU were done, since the end of the frame. Missing if the GPU never got it. |
+| `shader_wait` | Time that `swvk-cs` waited for shaders |
+| `present_held`, `present_call`, `present_fence`, `present_acquire` | Parts of the time between `executed` and `presented`: our own wait until the GPU is done with the frame, `vkQueuePresentKHR`, the fence of an earlier present, `vkAcquireNextImageKHR` |
+
+Events: `texture`, `target` (render targets and depth buffers), `surface`, `buffer`, `shader`, `pipeline_link` (quick), `pipeline_wait` (a draw had to wait for a compiler), `memory` and `memory_free` (the driver was
+asked for a block of memory, or got it back), `reset`, `swapchain`, `dlaa_model`, `dlaa_history`. Events of `swvk-cs` belong to the frame that the game was working on at that time, which is a later one than theirs.
+
+**Who the thread waited for** (`<swtor-vk/stall_sampler.hxx>`, 2026-12-29). A thread `swvk-stalls` looks every 2 ms whether the thread of the game has been between two calls, or `swvk-submit` in a present, for more than 8 ms.
+If so, it stops that thread for some microseconds, copies its registers and at most 256 KiB of its stack, lets it go on, and reads the return addresses from the copy. While the thread is stopped, nothing is allocated and no lock
+is taken, so it cannot matter what the thread holds. It looks up to 4 times, 7 ms apart. Windows copies the stack (`ReadProcessMemory`), so an address that is not valid cannot raise an exception meanwhile.
+
+**What the others do meanwhile** (since 2026-12-31). The thread of the game often waits for a worker of the game. So during its stalls, `swvk-stalls` asks every 2 ms which threads ran for at least a tenth of the time since the look before, and looks
+at the stacks of the two busiest in the same way. Above 64 ms the looks get rarer, one per 1/32 of the time so far. Our own threads are never stopped for this: every thread whose name begins with `swvk-`, and the one that writes the file by its number as well.
+
+| Field of a stall | Meaning |
+| --- | --- |
+| `where`, `frame`, `t`, `ms` | `game` or `present`, the frame, the end of the stall on the clock of the frames, and its length (1 ms too long at most) |
+| `seen` | The part after the first look. The counters below are about that part. |
+| `samples` | `at`, `state` (5: it waits, 2: it runs, 1, 3 and 7: it could run and has no processor), `reason` (`KWAIT_REASON` of Windows) and `stack`, module and offset, the innermost function first |
+| `workers` | Only with `game`: the looks at other threads: `at`, `thread`, `ran` (its processor time since the look before), `span` (the time since then), `state`, `reason`, and `stack`, at most 24 functions. **These are the begins of the functions**, from the unwind tables in memory, not the places in them, so that looks can be added up |
+| `threads` | The 8 threads of the process that ran most: `name`, `start` (module and offset of their first function), `ms` of processor time |
+| `process`, `others` | Processor time of the whole process, and of all other programs and Windows together (in version 2 of the file: what was neither idle nor ours) |
+| `reads`, `read_bytes`, `page_faults`, `hard_faults` | Of the process. Hard faults are those for which Windows had to read from the disk. In version 2 that is an upper limit, since only the pages read for all programs are counted: 0 means none, more may be another program. |
+| `modules` | Size of each module in the stacks. The tool only names functions of Windows if the DLL on the disk still has this size. |
+
+The tool says for each hitch what the thread waited for, from the innermost function of Windows (`NtDelayExecution`: a sleep; `NtWaitForSingleObject`: an event, and so on), and which functions of the game called it. For the workers it
+gives the share of each module, the functions that the processor was in, those that were on the stack most, and whether our DLL or D3DX was on it. A look counts as much as the thread ran since the one before. Functions of Windows and D3DX have
+names if they are exported; "somewhere after" names the exported one before, which may have nothing to do with it. Those of the game only have offsets. It cannot say who
+signaled an event. For that, Windows' own tracing is needed, as an administrator: `wpr -start GeneralProfile -start CPU -filemode`, play until a hitch, `wpr -stop C:\swvk-logs\hitch.etl`, then in Windows Performance Analyzer
+"CPU Usage (Precise)", the thread that presents, column "Readying Thread". **Such a file names every program and file in use, so it must not be shared.** This recipe was not tried.
+
+**Privacy:** the file names the graphics card, the driver, and the date and time, and in stalls the modules (without paths) and threads of the game. It has no names of users or characters, no titles of windows, no other programs, no paths and no keys. Of the marker, it only has the time. No shader code or
+picture is written, only hashes and sizes.
+
+**What it cannot tell**
+
+- Which thread ended a wait of the game. It shows in which function the thread waited, and who was busy meanwhile.
+- Calls to `IDirect3D9` (the interface that lists the graphics cards and display modes), simple getters of textures and buffers, and `AddRef` and `Release` that do not destroy anything count as time of the game.
+- `running` is only known for the whole frame. The tool infers from it whether a gap was a wait.
+- A hitch on the display with even times between the Presents. If the marker shows no late frame, that is a hint.
+
+**Overhead** (2026-12-29, RTX 4080, Release, `apitrace/swtor.Korriban.Fight.trace`, frames 2000 to 6000, 8 rounds of the three variants in changing order, one that did not count before them; lowest / median / highest of
+the 8 runs). "Before" is the DLL from the tree without the diagnostics:
+
+| | Before | Switch off | Switch on |
+| --- | --- | --- | --- |
+| Mean frame, ms | 14.90 / 14.99 / 15.21 | 14.66 / 15.07 / 15.27 | 14.95 / 15.19 / 15.67 |
+| Processor time of the thread that presents, ms per frame | 14.80 / 14.90 / 15.10 | 14.58 / 14.97 / 15.16 | 14.86 / 15.10 / 15.57 |
+| 99 % of the frames below, ms | 21.5 / 21.7 / 22.5 | 21.1 / 21.7 / 22.1 | 21.6 / 22.2 / 23.2 |
+
+- **Off: no difference was found.** Compared within each round, the mean frame changes by -0.05 ms, with a standard error of 0.08.
+- **On: about 0.25 ms per frame**, with a standard error of 0.15 (median of the rounds 0.16). Per call that is in the order of 15 ns. The 99 % value rises by about 0.6 ms (0.2).
+- Nearly all of a replay's frame is `d3dretrace`, so these are costs in milliseconds, not in percent of the game's frame.
+
+**With `swvk-stalls`** (2026-12-29, 23:27 to 00:14, same frames, 6 rounds of the four variants in changing order after one that did not count, the game was closed; lowest / median / highest). "Before" is the DLL without it:
+
+| | Before, off | Now, off | Before, on | Now, on |
+| --- | --- | --- | --- | --- |
+| Mean frame, ms | 14.90 / 15.02 / 15.24 | 14.87 / 15.10 / 16.11 | 15.05 / 15.15 / 15.61 | 15.00 / 15.43 / 17.02 |
+| 99 % of the frames below, ms | 21.5 / 21.7 / 21.9 | 21.6 / 21.7 / 23.2 | 21.6 / 22.0 / 22.6 | 21.9 / 22.4 / 24.9 |
+
+- **Off: +0.22 ms with a standard error of 0.18, on: +0.42 with 0.33. Neither can be told from zero, and the runs were too uneven to exclude some tenths of a millisecond.** With the switch off, nothing is new but five reads of the clock per present, on `swvk-submit`.
+- `swvk-stalls` itself needed 0.03 to 0.2 ms of processor time per stall in six of seven, and 2.9 ms in one. The thread of the game only stores two or three numbers per call.
+- **One run had 14 late frames, up to 295 ms, and the recording said why:** in all seven stalls the thread was ready to run and got no processor, while other programs used 1,946 ms of processor time within 129 ms, 15 of the 16 processors. Windows Defender and
+  another program were busy at that time. Without the record this would have looked like a fault of the measurement.
+
+**The cheaper watcher** (2027-01-01, 00:23 to 01:15, frames 800 to 4499, 8 rounds of the four variants in changing order, the game was closed). In the game, the old `swvk-stalls` used 17 to 20 % of a processor during gaps. The cause was Windows' list of all
+processes and threads (`NtQuerySystemInformation`), which it asked for at every look: 1.6 ms each, 5 ms on a busy machine. Now it asks only about this process: 0.12 ms for the list of 120 threads once per stall, and 0.03 ms for their processor time per look.
+
+| | Before | Now |
+| --- | --- | --- |
+| `swvk-stalls` in the stalls of the replay, share of a processor | 21.1 % (13 stalls) | 1.5 % (9 stalls) |
+| The same per stall, median and longest, ms | 3.48, 16.32 | 0.35, 0.48 |
+| Mean frame with the switch off, ms, lowest / median / highest | 17.83 / 18.11 / 18.47 | 17.60 / 17.90 / 18.36 |
+| Mean frame with the switch on, ms | 17.50 / 18.35 / 18.57 | 18.08 / 18.36 / 18.62 |
+
+- Compared within each round, now against before: **off -0.22 ms (standard error 0.11), on +0.18 (0.17).** On against off: **+0.44 ms per frame (0.09)**, nearly all of it processor time of the thread that calls us, so it is the measuring of each call and not the watcher.
+- **The machine was in use** (1 to 3 processors busy with other programs), so the frames are 3 ms longer than in the series above. Compare only within this table.
+- The thread that replays is the busy one itself, so this says little about the looks at workers. A test program with 120 threads, one busy worker and waits of 33 ms had 14 looks at the worker per wait for 1.0 ms of processor time (2.7 %). The worker was not measurably slower (100.3 to 101.4 % of its speed without the looks).
+
+**What the replay of the fight shows** (2026-12-29; three warm replays, two with empty caches, and one of each with `SWVK_HITCH_MIN_MS` and `SWVK_HITCH_FACTOR` at 0.0001, which writes every frame). A replay has no game logic, its
+window is hidden and the GPU is far from busy, so it can only show what our DLL does to the thread that calls it:
+
+- **No hitch in the world (from frame 1021 on) in any of the five.** All late frames, 63 to 69 per run, are in 3 s of loading. Our DLL had 6 to 7 % of that time, the rest was `d3dretrace`.
+- Time in our DLL per frame of the world: median 0.54 ms, 99 % below 0.86 (empty caches: 1.00), **at most 1.7 ms (1.9)**. While loading: at most 5.6 ms (6.2), in frames that create 2,546 objects or 75 MB of textures.
+- With empty caches, 10 pipelines were linked, 0.15 to 0.3 ms each, on `swvk-cs`. No draw waited for a compiler in either of the two replays that have every frame.
+- **The longest single calls in the world are `CreateTexture`, up to 0.97 ms, and they wait for our own Present.** Of 108 images that took more than 0.3 ms to create (warm), 107 began before the present of the frame before
+  had returned on `swvk-submit`, and 103 ended within 0.1 ms of that moment. This is the open point of "Frame pacing": the driver holds a lock in `vkQueuePresentKHR`. Here it costs less than 1 ms. **Fixed since**, see below.
+  In a file from the game it would be `creation` in `waits`.
+- Blocks of memory: 16 MiB of system memory take the driver 0.1 to 2.0 ms on the thread of the game, 64 MiB of video memory 0.2 to 1.05.
+- Hitches caused by the measurement itself: `measure_replay.py` stops all threads for a moment at its `--marks`, 28 ms in one case. Use `--marks 0` to look for hitches.
+
+#### Textures during a present
+
+2026-12-29, RTX 4080, driver 621.47. **The wait is inside of the driver, not at a mutex of ours.** A program with two threads called the driver directly: one presented, the other made one kind of call over and over.
+Time of a call that began during a present, median, where the GPU was busy for 25 ms and the present of a hidden window took 25.4 ms:
+
+| Calls that waited until the present was through (about 25.2 ms) | Calls that did not wait (below 1 µs) |
+| --- | --- |
+| `vkBindImageMemory` (every format, tiling and flag that was tried), `vkDestroyImage`, `vkCreateImageView`, `vkDestroyImageView`, `vkCreateSampler`, `vkAllocateMemory`, `vkFreeMemory`, the first command buffer of a new pool | `vkCreateImage`, `vkGetImageMemoryRequirements`, `vkCreateBuffer`, `vkBindBufferMemory`, `vkMapMemory`, image descriptors for a heap, `vkGetSemaphoreCounterValue`, `vkBeginCommandBuffer` (rarely waits) |
+
+Buffers of the game are parts of large ones, so creating one only waits if a new block of memory is needed. Pipelines were not measured.
+
+- **How long a present takes depends on the window.** Hidden: until the GPU is done with everything in the queue, also with work that was submitted after the frame. Visible (640x360, without the focus, no vertical synchronization; whether other windows covered it was not checked):
+  0.06 to 0.13 ms, also with a busy GPU, but single ones took 1 to 7 ms. With vertical synchronization a present and the next acquire took 5 ms together, and calls during that time did not wait.
+  So **waits of tens of milliseconds were only seen with a hidden window.** For a window of the size of the screen, full screen, and the game itself, nothing is known.
+- **There was a wait at a mutex of ours on top, found by reading:** the allocator destroyed images with its lock held. If `swvk-queue` did that during a present, every thread that needed memory waited too.
+- **Fix:** what waits is not done during a present. See "Steadier frames" in `docs/PORT_HANDOFF.md`.
+
+The same program with `SwvkDevice::createImage`, calls that began during a present, before and after (two runs of 3 s each, µs):
+
+| Window, GPU, median present | Before: median, longest | After: median, longest |
+| --- | --- | --- |
+| Hidden, busy, 25.4 ms | 25,161 and 25,058; 25,502 and 25,577 | **0.5**; 22,665 and 23,326 (*) |
+| Hidden, idle, 0.2 ms | 61; 1,166 and 1,191 | **0.6**; 21 and 11 |
+| Visible, busy, 0.12 ms | 20 and 3; 1,072 and 792 | **0.7**; 5 and 10 |
+| Visible, idle, 0.06 ms | 9; 7,325 and 310 | **0.6**; 91 and 1,751 (*) |
+
+(*) 89 of 21,886 calls in the first row and one of 10,774 in the last took more than 0.2 ms. Most likely they needed a new block of memory, which still waits: the program creates about 100 textures per present, and none is freed before
+the present is through. That was not traced. Releasing an image took 0.1 to 0.2 µs, at most 43.
+
+Replay of the fight, Release, warm caches, every frame recorded, three runs each in the order before, after, after, before, before, after. World from frame 1021 on, 5,885 to 5,890 frames with 1,058 textures and surfaces:
+
+| | Before | After |
+| --- | --- | --- |
+| **Textures that took more than 0.3 ms** | 10, 14, 12 | **0, 0, 0** |
+| Longest, ms | 1.09, 0.91, 0.91 | 0.13, 0.13, 0.13 |
+| Creating images and buffers, µs per frame | 2.1, 2.3, 2.1 | 0.8, 0.8, 0.8 |
+| Our DLL per frame, 99.9 % below, ms | 1.44, 1.51, 1.43 | 1.02, 0.97, 1.08 |
+| `swvk-cs` done after the end of the frame, median and 99 %, ms | 0.065, 0.16 | 0.065, 0.16 |
+| Mean frame, ms | 15.29, 15.48, 15.39 | 15.41, 15.25, 15.53 |
+
+The gain is **up to 1 ms in about 12 of 5,900 frames**. It does not explain a hitch of 20 ms or more, unless presents take that long in the game: `presented` minus `executed` in a file from the game says so.
+All 8 compared frames of the fight have the same pixels with both DLLs, and a validated replay had nothing but the known message.
+
+**What still waits:** the first use of such a texture, on `swvk-cs` instead of the thread of the game, as long as the present is not through (`swvk-cs` had that wait before, for views of render targets, samplers and command pools);
+and new blocks of memory, on any thread.
+
+#### The first sessions in the game
+
+2026-12-29, 3440x1440, borderless, 180 Hz, driver 621.47. Two sessions with the recording, 5.4 minutes with DLAA and 3.8 without, and one of the stock game (Microsoft's D3D9, no DLL of ours), measured by the owner with CapFrameX.
+
+**The gaps of about 33 ms are the game's own.** The stock game has the same: 109 hitches in 180 s, one every 1.7 s, against one every 1.8 and 2.4 s with our DLL. What they take on top of a usual frame clusters around 15 to 20 and 26 to 40 ms
+in all three. The length of single gaps in our files repeats with a period of 15.3 to 15.8 ms (Rayleigh test, R = 0.26 with 226 and 116 gaps). That is the default clock of Windows, 15.625 ms. **But the ends of the gaps are not aligned
+to a common clock** (mean cosine 0.0 over 1,632 and 684 pairs within 1.5 s; `Sleep` in a test program reached only 0.33 to 0.40, so this is a hint and no proof). So a rounded wait is likely, not certain. The stalls in the next file name it.
+
+- **Most of them are not at the place of a frame rate limit.** One would wait at the same place in every frame. Of the gaps of 20 to 45 ms, 55 of 105 (without DLAA 31 of 59) are between `SetDepthStencilSurface` and `SetTransform`, 4.6 ms into the frame, a place
+  that is among the two longest gaps in only 1 % of the calm frames. 25 (9) are right after Present, between `DestroyObject` and `CreateQuery`, where a limit could be. The tool shows the place for each cause.
+- **Our DLL changes neither timer nor priorities of the game.** The only calls are `NtSetTimerResolution` in `Sleep`, which nothing but the frame rate limiter uses (it was off, and the line it logs is missing), and
+  `SetThreadPriority` on threads of our own. `swtor.exe` contains the name `timeBeginPeriod`; whether it calls it is unknown, `shortest_wait` will tell.
+- **Experiment: `swvk.timerPeriod = 1`** asks Windows for a clock of 1 ms (`timeBeginPeriod`) for as long as there is a device. **Off by default (0).** If the game's waits are rounded, they shrink. If they are what the game asks for, nothing changes.
+  Cost: the processor wakes up more often and uses more power; not measured. Since Windows 10 2004 it only concerns the process that asks. Windows 11 does not guarantee it while the window is completely covered or minimized, so it holds for a game in
+  front. To compare, look at `shortest_wait` and at the number of hitches.
+
+**The waits for an image: not the pause before them, and not proven whose.** 25 of 179 hitches with DLAA, 2 of 95 without.
+
+- The thread of the game waits for `swvk-submit`, which is not through with the present of the frame before. That time has four parts (`present_held` and so on), which these files do not have yet. **One of them is our own:** the present is held until
+  the GPU is done with the frame, and the GPU waits for the display's image. So "the display system has no free image" was too definite, and the GPU may as well have been late.
+- The frame before is calm in nearly all cases. There is no upload, no block of memory and no swap chain that would explain it, and the frame rate limiter, low latency and present timing are off (`Present timing disabled`; nothing calls `VK_NV_low_latency2`).
+  Only 10 of 147 gaps of the game have such a present within half a second.
+- **Something in our present sets the pace, in spite of `IMMEDIATE`:** over runs of 300 frames, presents come every 5.60 to 5.62 ms. The game's own limit is 180 frames per second (5.56 ms), but it is not what the thread waits for:
+  in 90 % of the evenly paced frames (94 % without DLAA) it is idle in `image`, 2.3 ms in the median, and outside of our DLL for 0.02 ms. Which part of the present it is, the new fields will say. The driver has no frame limit and no forced
+  synchronization in its profile, and shows Vulkan through DXGI. The stock game has 5.69 ms.
+- **With DLAA it is more frequent, and probably not by chance:** 18 moments in 326 s against 3 in 230 s (p = 0.008, if they are independent). With DLAA the GPU was done more than 1 ms after the present in 37 % of the frames in the file, without in 1 %. So
+  there is less time left for a delay on the GPU. That is a correlation. The two sessions were different scenes.
+
+A test program (visible window of 640x360 on the 180 Hz display, 3 ms of work per frame, a pause of 33 ms every 0.7 or 1.5 s) **did not reproduce it:**
+
+| Mode | Presents | Longer than 12 ms | Within 100 ms of a pause |
+| --- | --- | --- | --- |
+| `IMMEDIATE` and `MAILBOX`, with and without GPU work, 3 and 5 images, with and without present timing | 53,127 | 0 | 0 |
+| `FIFO`, without GPU work | 36,271 | 1 (21.6 ms) | 0 |
+| `FIFO`, with 45 large copies per frame (30 in the first run) | 17,944 | 3 (24.4, 13.2 and 12.5 ms), all in one of three runs | 0 |
+
+The same with the held present of our DLL and at most 180 presents per second, on a display with 100 Hz (three runs of 45 s each, the game was closed):
+
+| Mode | Presents | Our own wait for the GPU, median, longest | Longer than 12 ms after it |
+| --- | --- | --- | --- |
+| `IMMEDIATE`, 45 copies per frame | about 18,000 | 4.0 ms, 5.2 | 0 |
+| `IMMEDIATE`, without GPU work | about 23,900 | 0.36 ms, 4.1 | 0 |
+| `FIFO`, 45 copies per frame | about 13,200 | 4.0 ms, 5.3 | 1 (13.1 ms, not near a pause) |
+
+A window that covers the 180 Hz display, as the game's does, may go another way to the screen than a small one. That was not tried.
+
+**No fix was made**, because none could be proven. Options for the owner, none of them measured in the game:
+
+| Option | What it might do | Cost |
+| --- | --- | --- |
+| `swvk.tearFree = True` (`MAILBOX`) | The display no longer holds up a present | No tearing; the GPU may draw frames that nobody sees |
+| `d3d9.maxFrameRate = 170` | The GPU is done before the display asks, so one delay is not passed on | About 5 % fewer frames |
+| Wait for the image on `swvk-submit` instead of the thread of the game | The game goes on during the wait, for at most one more frame (the latency is 2) | Up to one frame, 5.6 ms, more latency in paced frames |
+
+**The sessions of 2026-12-31** (normal, and with `swvk.timerPeriod = 1`) have stalls: 196 and 210 of the thread of the game.
+
+- In 99 % of the looks it waits at one place, for an event that another thread of the game signals. One worker (`swtor.exe+0x4dd540`) has nearly all of the processor time meanwhile, 6.0 of 7.6 s and 6.2 of 7.9 s. There are two threads with this start, the second had 0.1 s.
+- **No call to our device or its objects came from another thread**, in any of the 2,006 and 2,228 frames in the files. Not counted are simple getters, `AddRef`, `Release` that destroys nothing, and `IDirect3D9`.
+- What the worker does is not in these files. `workers` is for that, in the next session.
+
+**Left for later:** queues of each thread of ours and time stamps of the GPU. `SwvkFrameDetails` is the place for numbers per
+frame, and a new `SwvkFrameEvent` needs a name in `frame_diagnostics.cxx` and a title in the tool. An unknown field does not disturb the tool.
+
+**Tests do not get the variables of a recording** (`swvk_no_dialogs` in `tests/CMakeLists.txt`, and `own_environment` in `replay_trace.py`). `SWVK_FRAME_LOG` begins its file anew with every device, so with the variables set for the
+whole account, a test replaced a recording of the game on 2026-12-29. The game does the same when it starts again: **copy `frames.log` before the next session.** A test that is started by hand still gets them.
+
+**Tests:** `core_stall_sampler_test`, `core_frame_diagnostics_test`, `d3d9_timed_device_test`, for textures during a present `core_memory_test`, `core_image_test`, `real_image_test` and `real_presenter_test`, and `python -I tools/swtor/analyze_hitches_test.py`.
 
 ### Timing (clean run, 2026-12-26, 20:29 to 20:46)
 
@@ -1745,7 +2014,7 @@ Scripts and results: `build-b3-rel/timing` (`m4.py` runs, `an.py` evaluates).
 - `D3D9_BUFFER_DESC` → `D3D9BufferDesc`, `D3D9_COMMON_BUFFER_MAP_MODE_DIRECT` →
   `D3D9CommonBufferMapMode::kDirect`, `D3D9_COMMON_BUFFER_TYPE_REAL` → `D3D9CommonBufferType::kReal`.
   `D3D9DeviceEx::GetDXVKDevice()` → `getSwvkDevice()`, `D3D9DeviceLostState::Ok` → `kOk`,
-  `IsD3DCompatibile(D3D9Ex)` of the device → `isExtended()`.
+  `IsD3DCompatible(D3D9Ex)` of the device → `isExtended()`.
 - Types keep their name in CamelCase: `D3D9_VK_FORMAT_MAPPING` → `D3D9VkFormatMapping`,
   `D3D9_CONVERSION_FORMAT_INFO` → `D3D9ConversionFormatInfo`, `D3D9_FORMAT_BLOCK_SIZE` →
   `D3D9FormatBlockSize`, `D3D9_SOFTWARE_CURSOR` → `D3D9SoftwareCursor`,
@@ -1768,7 +2037,7 @@ Scripts and results: `build-b3-rel/timing` (`m4.py` runs, `an.py` evaluates).
 - `D3D9FFShaderModuleSet` → `D3D9FfShaderModuleSet`, `GetShader<Stage>()` → `getShader(stage)`,
   `GetFixedFunctionIsgn()` → the constant `kFixedFunctionInputSignature`, `D3D9FF_VertexBlendMode` →
   `D3D9FfVertexBlendMode`, `TCIMask` → `kTciMask`.
-- `D3D9Adapter::GetDXVKAdapter()` → `getSwvkAdapter()`, `IsD3DCompatibile(D3D9Ex)` → `isExtended()`.
+- `D3D9Adapter::GetDXVKAdapter()` → `getSwvkAdapter()`, `IsD3DCompatible(D3D9Ex)` → `isExtended()`.
 - `D3DPOOL_MANAGED_EX` → `kD3DPoolManagedEx`. `InvalidSampler` → `isInvalidSampler`.
 - `D3D9ShaderOptions::d3d9FloatEmulation` → `floatEmulation`. The pass
   `D3D9ShaderLowerLegacyInputPass` → the function `lowerLegacyInputs(builder, analysis)`.
@@ -2099,3 +2368,7 @@ constants from c0, instancing, no fixed-function vertices.
 - `D3D9_QUERY_DATA` is a union that is read by member (`cppcoreguidelines-pro-type-union-access`).
 - `LockRect` / `LockBox` and the constant buffers hand out typed pointers into raw memory: go
   through `void*`, as `constant_copy` does.
+
+## The game's graphics settings
+
+The settings of the game's menu and the values its ini file holds for them are in `docs/GAME_INI_MAPPINGS.md` (from the owner, 2026-12-28). The rule since that day: a setting of the menu decides by default, and no entry in `swvk.conf` is needed for it.

@@ -271,6 +271,12 @@ class SwvkPipelineManager : public SwvkPipelineLayoutFactory {
     /// @param text See @ref SwvkPipelineDatabase::parseText
     void addKnownPipelines(dakt::string_view text);
 
+    /// @brief Sets whether multisampled targets really have one sample
+    ///
+    /// Known pipelines are compiled for one sample then, see
+    /// @ref SwvkPipelineDatabase::setSingleSampled. Can be changed at any time.
+    void setSingleSampled(bool isSingleSampled);
+
     /// @brief Compiles the most important one of the known pipelines whose shaders are registered
     ///
     /// For the workers.

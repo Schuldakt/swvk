@@ -176,12 +176,15 @@ struct SwvkDeviceFeatures {
     VkBool32 extMemoryBudget = VK_FALSE;
     VkBool32 extSampleLocations = VK_FALSE;
     VkBool32 extShaderStencilExport = VK_FALSE;
+    /// The extension by name. The feature itself is in @ref vk12.
+    VkBool32 khrBufferDeviceAddress = VK_FALSE;
     VkBool32 khrCalibratedTimestamps = VK_FALSE;
     VkBool32 khrExternalMemoryWin32 = VK_FALSE;
     VkBool32 khrExternalSemaphoreWin32 = VK_FALSE;
     VkBool32 khrIncrementalPresent = VK_FALSE;
     VkBool32 khrLoadStoreOpNone = VK_FALSE;
     VkBool32 khrPipelineLibrary = VK_FALSE;
+    VkBool32 khrPushDescriptor = VK_FALSE;
     VkBool32 khrSwapchain = VK_FALSE;
     VkBool32 khrSwapchainMutableFormat = VK_FALSE;
     VkBool32 khrWin32KeyedMutex = VK_FALSE;
@@ -193,6 +196,14 @@ struct SwvkDeviceFeatures {
     VkBool32 nvxBinaryImport = VK_FALSE;
     VkBool32 nvxImageViewHandle = VK_FALSE;
     VkBool32 intelDeviceInfo = VK_FALSE;
+
+    /// @returns Whether there are all extensions that NVIDIA's NGX needs for DLAA
+    [[nodiscard]] auto hasNgxExtensions() const noexcept -> bool {
+      return nvxBinaryImport != VK_FALSE
+             && nvxImageViewHandle != VK_FALSE
+             && khrBufferDeviceAddress != VK_FALSE
+             && khrPushDescriptor != VK_FALSE;
+    }
 };
 
 /// @brief Memory types and heaps of a device
@@ -263,6 +274,8 @@ struct SwvkDeviceExtensionInfo {
       vk::makeExtension(VK_EXT_TRANSFORM_FEEDBACK_EXTENSION_NAME);
     VkExtensionProperties extVertexAttributeDivisor =
       vk::makeExtension(VK_EXT_VERTEX_ATTRIBUTE_DIVISOR_EXTENSION_NAME);
+    VkExtensionProperties khrBufferDeviceAddress =
+      vk::makeExtension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME);
     VkExtensionProperties khrCalibratedTimestamps =
       vk::makeExtension(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
     VkExtensionProperties khrDeviceFault =
@@ -301,6 +314,8 @@ struct SwvkDeviceExtensionInfo {
       vk::makeExtension(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
     VkExtensionProperties khrPresentWait2 =
       vk::makeExtension(VK_KHR_PRESENT_WAIT_2_EXTENSION_NAME);
+    VkExtensionProperties khrPushDescriptor =
+      vk::makeExtension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
     VkExtensionProperties khrShaderFloatControls2 =
       vk::makeExtension(VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME);
     VkExtensionProperties khrShaderSubgroupUniformControlFlow =
@@ -451,6 +466,7 @@ class SwvkDeviceCapabilities {
     void initMemoryProperties(const SwvkInstance& instance, VkPhysicalDevice adapter);
 
     void disableUnusedFeatures(const SwvkInstance& instance, bool safeMode);
+    void disableUnusedNvxFeatures(const SwvkInstance& instance, bool safeMode);
     void disableUnusedDescriptorFeatures(const SwvkInstance& instance);
     void disableUnusedPresentFeatures(const SwvkInstance& instance);
     void disableUnusedSparseFeatures() noexcept;
